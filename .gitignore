@@ -1,0 +1,9 @@
+/target
+/app/node_modules
+/app/dist
+/app/src-tauri/target
+/app/src-tauri/gen
+/out
+/.dev
+# Built from source rather than kept here; Whisk builds its copy with scripts/build-unity-debugger.mjs.
+/app/src-tauri/resources/debuggers

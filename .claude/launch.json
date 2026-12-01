@@ -1,0 +1,31 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "voxbase-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "app",
+        "run",
+        "dev"
+      ],
+      "port": 1440
+    },
+    {
+      "name": "voxbase-bridge",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "VOXBASE_HOME=.dev/home",
+        "XDG_CONFIG_HOME=.dev/config",
+        "cargo",
+        "run",
+        "-p",
+        "voxbase",
+        "--",
+        "--bridge"
+      ],
+      "port": 1441
+    }
+  ]
+}

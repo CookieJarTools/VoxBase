@@ -1,0 +1,558 @@
+/* The parts of the shell VoxBase adds to Voxear's: a module list, a module's own navigation under it, and
+   the building blocks dense modules share. */
+
+.titlebar {
+  gap: var(--sp-2);
+  padding-left: var(--sp-3);
+}
+
+.brand {
+  width: calc(var(--sidebar-w) - var(--sp-3));
+}
+
+.tb-search {
+  height: 26px;
+}
+
+/* ---------- Sidebar ---------- */
+
+.sidebar {
+  gap: 0;
+  padding: var(--sp-1) 0 0;
+}
+
+.module-nav {
+  display: grid;
+  gap: 1px;
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+
+.nav-item {
+  height: 28px;
+  padding: 0 8px;
+  gap: 9px;
+  font-size: var(--text-md);
+}
+
+.module-subnav {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-2) var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-faint);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* A heading over a group of links in a module's navigation. */
+.nav-heading {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  margin-top: var(--sp-2);
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.nav-heading:first-child {
+  margin-top: 0;
+}
+
+.nav-heading .icon-btn {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  opacity: 0;
+}
+
+.nav-heading:hover .icon-btn,
+.nav-heading .icon-btn:focus-visible {
+  opacity: 1;
+}
+
+.nav-item .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A coloured dot or square standing in for an icon. */
+.nav-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 3px;
+  border-radius: 3px;
+  background: var(--dot, var(--text-faint));
+}
+
+/* ---------- Main area ---------- */
+
+.module {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.module[hidden] {
+  display: none;
+}
+
+/* The strip across the top of a module. */
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--bar-h);
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-bottom: 1px solid var(--line-faint);
+}
+
+.bar-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.bar-title small {
+  font-size: var(--text-md);
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+.bar-spacer {
+  flex: 1;
+}
+
+.palette-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-item .hint {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Two panes side by side with a line between them; the second is fixed. */
+.split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.split > .pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split > .pane + .pane {
+  border-left: 1px solid var(--line-faint);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------- Rendered Markdown ---------- */
+
+.prose {
+  user-select: text;
+  cursor: text;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose > :last-child {
+  margin-bottom: 0;
+}
+
+.prose p,
+.prose ul,
+.prose ol,
+.prose pre,
+.prose blockquote,
+.prose table {
+  margin: 0 0 0.8em;
+}
+
+.prose h1,
+.prose h2,
+.prose h3,
+.prose h4 {
+  margin: 1.4em 0 0.5em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.prose h1 {
+  font-size: 1.5em;
+}
+
+.prose h2 {
+  font-size: 1.25em;
+}
+
+.prose h3 {
+  font-size: 1.1em;
+}
+
+.prose h4 {
+  font-size: 1em;
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 1.5em;
+}
+
+.prose li + li {
+  margin-top: 0.2em;
+}
+
+.prose a {
+  color: var(--accent-text);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.prose a:hover {
+  text-decoration: underline;
+}
+
+.prose a.wikilink.missing {
+  color: var(--text-faint);
+}
+
+.prose code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 4px;
+  border-radius: var(--r-sm);
+  background: oklch(1 0 0 / 0.07);
+}
+
+.prose pre {
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  overflow-x: auto;
+}
+
+.prose pre code {
+  padding: 0;
+  background: none;
+}
+
+.prose blockquote {
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--line-strong);
+  color: var(--text-dim);
+}
+
+.prose hr {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.prose table {
+  border-collapse: collapse;
+}
+
+.prose th,
+.prose td {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.prose th {
+  font-weight: 600;
+  background: var(--raised);
+}
+
+.prose img {
+  max-width: 100%;
+  border-radius: var(--r-md);
+}
+
+input[type='date'] {
+  color-scheme: dark;
+}
+
+.module-subnav .nav-item {
+  flex: none;
+  width: 100%;
+}
+
+/* A text field shows focus with its caret and, where it has a frame, the frame; the ring is for controls. */
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* ---------- Links between modules ---------- */
+
+.linked {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ref-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--r-md);
+}
+
+.ref-row:hover,
+.ref-row:focus-within {
+  background: var(--raised);
+}
+
+.ref-open,
+.ref-add {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: var(--text-dim);
+}
+
+.ref-open svg,
+.ref-add svg {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.ref-add {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.ref-add:hover,
+.ref-open:hover {
+  color: var(--text);
+}
+
+.ref-add:hover {
+  background: var(--raised);
+}
+
+.ref-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-hint {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.ref-row.faded .ref-title {
+  color: var(--text-faint);
+  text-decoration: line-through;
+}
+
+.ref-row .icon-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 3px;
+  opacity: 0;
+}
+
+.ref-row:hover .icon-btn,
+.ref-row .icon-btn:focus-visible {
+  opacity: 1;
+}
+
+.palette-group {
+  padding: 8px 10px 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+/* A mention of something in another module, inside rendered Markdown. */
+.prose a.reflink {
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--accent-dim);
+  font-size: 0.92em;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.prose a.reflink:hover {
+  text-decoration: none;
+  background: var(--active);
+}
+
+.ref-chip {
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 0.92em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ref-chip:hover {
+  background: var(--active);
+}
+
+/* ---------- Hidden sidebar ---------- */
+
+.tb-toggle {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin-right: -2px;
+}
+
+.brand {
+  width: calc(var(--sidebar-w) - var(--sp-3) - 32px);
+}
+
+.shell {
+  position: relative;
+}
+
+/* The floating sidebar is out of the grid, so the main area is the only column. */
+.shell.sidebar-hidden {
+  grid-template-columns: 1fr;
+}
+
+.shell.sidebar-hidden .main {
+  border-top-left-radius: 0;
+}
+
+/* Out of the layout, waiting just off the left edge. */
+.sidebar.floating {
+  position: absolute;
+  z-index: 15;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--sidebar-w);
+  padding-top: var(--sp-2);
+  background: var(--surface);
+  border-top-right-radius: var(--r-xl);
+  border-bottom-right-radius: var(--r-xl);
+  box-shadow: var(--shadow-pop);
+  transform: translateX(calc(-100% - 12px));
+  visibility: hidden;
+  transition:
+    transform var(--t-slow) var(--ease-out),
+    visibility 0s var(--t-slow);
+}
+
+.sidebar.floating.peeking {
+  transform: none;
+  visibility: visible;
+  transition: transform var(--t-slow) var(--ease-out);
+}
+
+/* The strip along the left edge that brings the sidebar back. */
+.sidebar-edge {
+  position: absolute;
+  z-index: 14;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+}
+
+/* ---------- App settings ---------- */
+
+.app-settings {
+  width: min(520px, 92vw);
+}
+
+.app-settings-body {
+  display: grid;
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-5);
+}
+
+.app-settings-group {
+  display: grid;
+  gap: 2px;
+}
+
+.app-settings-group h2 {
+  padding: 0 10px 4px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-faint);
+}
+
+.app-settings-note {
+  padding: 0 10px;
+}
+
+.switch-row:disabled {
+  opacity: 0.5;
+}
+
+.switch-row:disabled:hover {
+  background: none;
+}
+
+.tb-settings {
+  flex: none;
+  align-self: center;
+  margin-right: var(--sp-2);
+}
+
+/* A module's options that belong at the foot of the sidebar: settings, mode switches, a status line. They sit
+   at the bottom however little is above them, and stay put there while a long list scrolls behind. */
+.nav-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--sp-3));
+  z-index: 1;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: auto calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3));
+  padding: var(--sp-2) var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-faint);
+  background: var(--surface);
+}

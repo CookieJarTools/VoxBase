@@ -1,0 +1,584 @@
+//! The notes: Markdown pages in folders, joined by `[[links]]` and `#tags`, with full-text search.
+
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
+use anyhow::{Context, Result, ensure};
+use regex::{Captures, Regex};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use crate::db::{Db, now};
+
+pub(crate) const SCHEMA: &str = "
+CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL
+);
+-- A link names a note by its title alone, so titles are unique across folders.
+CREATE UNIQUE INDEX notes_by_title ON notes(title COLLATE NOCASE);
+CREATE TABLE note_folders (
+    path TEXT PRIMARY KEY
+);
+CREATE TABLE note_links (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    target TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (note_id, target)
+);
+CREATE TABLE note_tags (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (note_id, tag)
+);
+CREATE VIRTUAL TABLE note_search USING fts5(title, body, content='notes', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER notes_search_insert AFTER INSERT ON notes BEGIN
+    INSERT INTO note_search (rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+CREATE TRIGGER notes_search_delete AFTER DELETE ON notes BEGIN
+    INSERT INTO note_search (note_search, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+END;
+CREATE TRIGGER notes_search_update AFTER UPDATE OF title, body ON notes BEGIN
+    INSERT INTO note_search (note_search, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+    INSERT INTO note_search (rowid, title, body) VALUES (new.id, new.title, new.body);
+END;
+";
+
+/// `[[Title]]`, `[[Title#heading]]` and `[[Title|shown text]]`.
+static LINK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[\[([^\]\[|#\n]+)(#[^\]\[|\n]*)?(\|[^\]\[\n]*)?\]\]").expect("a valid pattern"));
+static TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)(?:^|[\s(])#(\p{L}[\p{L}\p{N}_/-]*)").expect("a valid pattern"));
+static CODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)```.*?(?:```|\z)|`[^`\n]*`").expect("a valid pattern"));
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteMeta {
+    pub id: i64,
+    pub title: String,
+    /// Folder path with `/` between levels; empty for the top level.
+    pub folder: String,
+    pub pinned: bool,
+    pub created: i64,
+    pub updated: i64,
+    pub tags: Vec<String>,
+    /// The titles this note links to, whether or not a note by that name exists yet.
+    pub links: Vec<String>,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    #[serde(flatten)]
+    pub meta: NoteMeta,
+    pub body: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Library {
+    pub notes: Vec<NoteMeta>,
+    /// Every folder, including empty ones and the parents of nested ones.
+    pub folders: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub id: i64,
+    pub title: String,
+    /// The matching text, with the match between `\u{1}` and `\u{2}`.
+    pub snippet: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotePatch {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub folder: Option<String>,
+    pub pinned: Option<bool>,
+}
+
+/// What a body links to and how it is tagged. Code is skipped, as in the rendered page.
+fn references(body: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let prose = CODE.replace_all(body, " ");
+    let links =
+        LINK.captures_iter(&prose).map(|found| found[1].trim().to_owned()).filter(|title| !title.is_empty()).collect();
+    let tags = TAG.captures_iter(&prose).map(|found| found[1].trim_end_matches(['/', '-']).to_lowercase()).collect();
+    (links, tags)
+}
+
+fn excerpt(body: &str) -> String {
+    let mut text = String::new();
+    for line in body.lines() {
+        let line = line.trim().trim_start_matches(['#', '>', '-', '*', ' ']);
+        if line.is_empty() || line.starts_with("```") {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(line);
+        if text.chars().count() >= 160 {
+            break;
+        }
+    }
+    text.chars().take(160).collect()
+}
+
+/// Trims a folder path and drops empty levels: ` a//b/ ` becomes `a/b`.
+fn clean_folder(path: &str) -> String {
+    path.split('/').map(str::trim).filter(|level| !level.is_empty()).collect::<Vec<_>>().join("/")
+}
+
+fn clean_title(title: &str) -> Result<String> {
+    let title = title.trim();
+    ensure!(!title.is_empty(), "a note needs a title");
+    // These would break a `[[link]]` to the note.
+    ensure!(!title.contains(['[', ']', '|', '#', '\n']), "a title can't contain [ ] | or #");
+    Ok(title.to_owned())
+}
+
+fn title_taken(connection: &Connection, title: &str, except: Option<i64>) -> Result<bool> {
+    let owner: Option<i64> = connection
+        .query_row("SELECT id FROM notes WHERE title = ?1 COLLATE NOCASE", [title], |row| row.get(0))
+        .optional()?;
+    Ok(owner.is_some_and(|owner| Some(owner) != except))
+}
+
+/// `Untitled`, then `Untitled 2`, and so on.
+fn free_title(connection: &Connection, base: &str) -> Result<String> {
+    if !title_taken(connection, base, None)? {
+        return Ok(base.to_owned());
+    }
+    let mut number = 2;
+    loop {
+        let title = format!("{base} {number}");
+        if !title_taken(connection, &title, None)? {
+            return Ok(title);
+        }
+        number += 1;
+    }
+}
+
+fn index(connection: &Connection, id: i64, body: &str) -> Result<()> {
+    let (links, tags) = references(body);
+    connection.execute("DELETE FROM note_links WHERE note_id = ?1", [id])?;
+    connection.execute("DELETE FROM note_tags WHERE note_id = ?1", [id])?;
+    for link in links {
+        connection.execute("INSERT OR IGNORE INTO note_links (note_id, target) VALUES (?1, ?2)", params![id, link])?;
+    }
+    for tag in tags {
+        connection.execute("INSERT OR IGNORE INTO note_tags (note_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    Ok(())
+}
+
+fn add_folder(connection: &Connection, path: &str) -> Result<()> {
+    if !path.is_empty() {
+        connection.execute("INSERT OR IGNORE INTO note_folders (path) VALUES (?1)", [path])?;
+    }
+    Ok(())
+}
+
+fn load(connection: &Connection, id: i64) -> Result<Note> {
+    let (mut meta, body) = connection
+        .query_row("SELECT id, title, folder, pinned, created, updated, body FROM notes WHERE id = ?1", [id], |row| {
+            let body: String = row.get(6)?;
+            let meta = NoteMeta {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                folder: row.get(2)?,
+                pinned: row.get(3)?,
+                created: row.get(4)?,
+                updated: row.get(5)?,
+                tags: Vec::new(),
+                links: Vec::new(),
+                excerpt: excerpt(&body),
+            };
+            Ok((meta, body))
+        })
+        .optional()?
+        .context("that note no longer exists")?;
+    meta.links = connection
+        .prepare("SELECT target FROM note_links WHERE note_id = ?1 ORDER BY target")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    meta.tags = connection
+        .prepare("SELECT tag FROM note_tags WHERE note_id = ?1 ORDER BY tag")?
+        .query_map([id], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Note { meta, body })
+}
+
+/// Points every `[[old]]` link in other notes at `new`, keeping headings and shown text.
+fn retarget_links(connection: &Connection, old: &str, new: &str) -> Result<()> {
+    let linking: Vec<(i64, String)> = connection
+        .prepare(
+            "SELECT n.id, n.body FROM notes n JOIN note_links l ON l.note_id = n.id WHERE l.target = ?1 COLLATE NOCASE",
+        )?
+        .query_map([old], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, body) in linking {
+        let rewritten = LINK.replace_all(&body, |found: &Captures| {
+            if !found[1].trim().eq_ignore_ascii_case(old) {
+                return found[0].to_owned();
+            }
+            let heading = found.get(2).map_or("", |part| part.as_str());
+            let shown = found.get(3).map_or("", |part| part.as_str());
+            format!("[[{new}{heading}{shown}]]")
+        });
+        connection.execute("UPDATE notes SET body = ?2 WHERE id = ?1", params![id, rewritten])?;
+        index(connection, id, &rewritten)?;
+    }
+    Ok(())
+}
+
+/// Turns typed words into a query where each must appear, the last one as a prefix.
+fn search_query(text: &str) -> Option<String> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .map(|word| format!("\"{word}\""))
+        .collect();
+    (!words.is_empty()).then(|| format!("{}*", words.join(" ")))
+}
+
+impl Db {
+    pub fn notes_library(&self) -> Result<Library> {
+        let connection = self.lock();
+        let ids: Vec<i64> = connection
+            .prepare("SELECT id FROM notes ORDER BY title COLLATE NOCASE")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut notes = Vec::with_capacity(ids.len());
+        for id in ids {
+            notes.push(load(&connection, id)?.meta);
+        }
+        let mut folders: BTreeSet<String> = connection
+            .prepare("SELECT path FROM note_folders")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        folders.extend(notes.iter().map(|note| note.folder.clone()).filter(|folder| !folder.is_empty()));
+        // A nested folder implies its parents.
+        for folder in folders.clone() {
+            let mut path = folder.as_str();
+            while let Some((parent, _)) = path.rsplit_once('/') {
+                folders.insert(parent.to_owned());
+                path = parent;
+            }
+        }
+        Ok(Library { notes, folders: folders.into_iter().collect() })
+    }
+
+    pub fn note(&self, id: i64) -> Result<Note> {
+        load(&self.lock(), id)
+    }
+
+    /// The note with this title, if there is one; this is how a `[[link]]` is followed.
+    pub fn note_by_title(&self, title: &str) -> Result<Option<Note>> {
+        let connection = self.lock();
+        let id: Option<i64> = connection
+            .query_row("SELECT id FROM notes WHERE title = ?1 COLLATE NOCASE", [title.trim()], |row| row.get(0))
+            .optional()?;
+        id.map(|id| load(&connection, id)).transpose()
+    }
+
+    /// Creates a note. An empty title becomes `Untitled`, numbered if that is taken.
+    pub fn create_note(&self, title: &str, folder: &str, body: &str) -> Result<Note> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        let title = if title.trim().is_empty() {
+            free_title(&transaction, "Untitled")?
+        } else {
+            let title = clean_title(title)?;
+            ensure!(!title_taken(&transaction, &title, None)?, "there is already a note called {title}");
+            title
+        };
+        let folder = clean_folder(folder);
+        let time = now();
+        transaction.execute(
+            "INSERT INTO notes (title, folder, body, created, updated) VALUES (?1, ?2, ?3, ?4, ?4)",
+            params![title, folder, body, time],
+        )?;
+        let id = transaction.last_insert_rowid();
+        index(&transaction, id, body)?;
+        add_folder(&transaction, &folder)?;
+        let note = load(&transaction, id)?;
+        transaction.commit()?;
+        Ok(note)
+    }
+
+    /// Changes a note. Renaming it rewrites the links other notes have to it.
+    pub fn update_note(&self, id: i64, patch: NotePatch) -> Result<Note> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        let before = load(&transaction, id)?;
+        let mut changed = false;
+        if let Some(title) = &patch.title {
+            let title = clean_title(title)?;
+            if title != before.meta.title {
+                ensure!(!title_taken(&transaction, &title, Some(id))?, "there is already a note called {title}");
+                transaction.execute("UPDATE notes SET title = ?2 WHERE id = ?1", params![id, title])?;
+                retarget_links(&transaction, &before.meta.title, &title)?;
+                changed = true;
+            }
+        }
+        if let Some(body) = &patch.body
+            && *body != before.body
+        {
+            transaction.execute("UPDATE notes SET body = ?2 WHERE id = ?1", params![id, body])?;
+            index(&transaction, id, body)?;
+            changed = true;
+        }
+        if let Some(folder) = &patch.folder {
+            let folder = clean_folder(folder);
+            transaction.execute("UPDATE notes SET folder = ?2 WHERE id = ?1", params![id, folder])?;
+            add_folder(&transaction, &folder)?;
+        }
+        if let Some(pinned) = patch.pinned {
+            transaction.execute("UPDATE notes SET pinned = ?2 WHERE id = ?1", params![id, pinned])?;
+        }
+        // Moving or pinning a note isn't an edit, so it keeps its place in "recently edited".
+        if changed {
+            transaction.execute("UPDATE notes SET updated = ?2 WHERE id = ?1", [id, now()])?;
+        }
+        let note = load(&transaction, id)?;
+        transaction.commit()?;
+        Ok(note)
+    }
+
+    pub fn delete_note(&self, id: i64) -> Result<()> {
+        self.lock().execute("DELETE FROM notes WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn create_note_folder(&self, path: &str) -> Result<String> {
+        let path = clean_folder(path);
+        ensure!(!path.is_empty(), "a folder needs a name");
+        add_folder(&self.lock(), &path)?;
+        Ok(path)
+    }
+
+    /// Renames or moves a folder, taking its notes and the folders inside it along.
+    pub fn rename_note_folder(&self, from: &str, to: &str) -> Result<String> {
+        let from = clean_folder(from);
+        let to = clean_folder(to);
+        ensure!(!from.is_empty() && !to.is_empty(), "a folder needs a name");
+        ensure!(to != from && !to.starts_with(&format!("{from}/")), "a folder can't be moved into itself");
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        // substr is 1-based: everything after `from` is kept and put behind `to`.
+        let tail = from.chars().count() as i64 + 1;
+        let inside = format!("{}/%", from.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        transaction.execute(
+            "UPDATE notes SET folder = ?2 || substr(folder, ?3) WHERE folder = ?1 OR folder LIKE ?4 ESCAPE '\\'",
+            params![from, to, tail, inside],
+        )?;
+        transaction.execute(
+            "UPDATE OR REPLACE note_folders SET path = ?2 || substr(path, ?3) WHERE path = ?1 OR path LIKE ?4 ESCAPE '\\'",
+            params![from, to, tail, inside],
+        )?;
+        add_folder(&transaction, &to)?;
+        transaction.commit()?;
+        Ok(to)
+    }
+
+    /// Removes a folder and the folders inside it. Their notes are kept and move up to the parent folder.
+    pub fn delete_note_folder(&self, path: &str) -> Result<()> {
+        let path = clean_folder(path);
+        ensure!(!path.is_empty(), "a folder needs a name");
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let inside = format!("{}/%", path.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "UPDATE notes SET folder = ?2 WHERE folder = ?1 OR folder LIKE ?3 ESCAPE '\\'",
+            params![path, parent, inside],
+        )?;
+        transaction
+            .execute("DELETE FROM note_folders WHERE path = ?1 OR path LIKE ?2 ESCAPE '\\'", params![path, inside])?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// The notes whose text contains `text` as a whole word, such as an issue key. Most recently edited first.
+    pub fn notes_mentioning(&self, text: &str) -> Result<Vec<NoteMeta>> {
+        if text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.lock();
+        let candidates: Vec<(i64, String)> = connection
+            .prepare("SELECT id, body FROM notes WHERE instr(body, ?1) > 0 ORDER BY updated DESC")?
+            .query_map([text], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        // `VOX-12` must not count as a mention inside `VOX-120` or `XVOX-12`.
+        let whole = |body: &str| {
+            body.match_indices(text).any(|(at, _)| {
+                let before = body[..at].chars().next_back();
+                let after = body[at + text.len()..].chars().next();
+                !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+            })
+        };
+        candidates
+            .into_iter()
+            .filter(|(_, body)| whole(body))
+            .take(50)
+            .map(|(id, _)| Ok(load(&connection, id)?.meta))
+            .collect()
+    }
+
+    /// Full-text search over titles and bodies, best match first.
+    pub fn search_notes(&self, text: &str) -> Result<Vec<Hit>> {
+        let Some(query) = search_query(text) else { return Ok(Vec::new()) };
+        let connection = self.lock();
+        let hits = connection
+            .prepare(
+                "SELECT rowid, title, snippet(note_search, 1, char(1), char(2), '…', 14) FROM note_search \
+                 WHERE note_search MATCH ?1 ORDER BY bm25(note_search, 8.0, 1.0) LIMIT 50",
+            )?
+            .query_map([query], |row| Ok(Hit { id: row.get(0)?, title: row.get(1)?, snippet: row.get(2)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(hits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(text: &str) -> NotePatch {
+        NotePatch { body: Some(text.to_owned()), ..NotePatch::default() }
+    }
+
+    #[test]
+    fn links_and_tags_are_read_from_the_body_but_not_from_code() {
+        let db = Db::in_memory().unwrap();
+        let text = "See [[Roadmap]] and [[Design Notes#Colour|the colours]]. #Planning #area/ui\n\n```\n[[Hidden]] #nope\n```\nand `[[Also hidden]]`";
+        let note = db.create_note("Home", "", text).unwrap();
+        assert_eq!(note.meta.links, ["Design Notes", "Roadmap"]);
+        assert_eq!(note.meta.tags, ["area/ui", "planning"]);
+    }
+
+    #[test]
+    fn a_heading_is_not_a_tag() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("Home", "", "# Heading\n\nfoo#bar and a #real one").unwrap();
+        assert_eq!(note.meta.tags, ["real"]);
+    }
+
+    #[test]
+    fn renaming_a_note_rewrites_links_to_it() {
+        let db = Db::in_memory().unwrap();
+        let target = db.create_note("Roadmap", "", "").unwrap();
+        let linking = db.create_note("Home", "", "[[roadmap]], [[Roadmap#Q1|first quarter]] and [[Other]]").unwrap();
+
+        db.update_note(target.meta.id, NotePatch { title: Some("Plan".to_owned()), ..NotePatch::default() }).unwrap();
+
+        let after = db.note(linking.meta.id).unwrap();
+        assert_eq!(after.body, "[[Plan]], [[Plan#Q1|first quarter]] and [[Other]]");
+        assert_eq!(after.meta.links, ["Other", "Plan"]);
+    }
+
+    #[test]
+    fn titles_are_unique_whatever_the_case() {
+        let db = Db::in_memory().unwrap();
+        let first = db.create_note("Roadmap", "", "").unwrap();
+        assert!(db.create_note("roadmap", "elsewhere", "").is_err());
+        let second = db.create_note("Other", "", "").unwrap();
+        assert!(
+            db.update_note(second.meta.id, NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() })
+                .is_err()
+        );
+        // A note may change the case of its own title.
+        assert!(
+            db.update_note(first.meta.id, NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() })
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn untitled_notes_are_numbered() {
+        let db = Db::in_memory().unwrap();
+        assert_eq!(db.create_note("", "", "").unwrap().meta.title, "Untitled");
+        assert_eq!(db.create_note("  ", "", "").unwrap().meta.title, "Untitled 2");
+        assert_eq!(db.create_note("", "", "").unwrap().meta.title, "Untitled 3");
+    }
+
+    #[test]
+    fn search_finds_words_in_titles_and_bodies_and_follows_edits() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("Shader ideas", "", "Try a dithered outline pass").unwrap();
+        db.create_note("Groceries", "", "milk, eggs").unwrap();
+
+        assert_eq!(db.search_notes("dither").unwrap().len(), 1);
+        assert_eq!(db.search_notes("shader").unwrap()[0].id, note.meta.id);
+        assert!(db.search_notes("outline pass").unwrap()[0].snippet.contains('\u{1}'));
+        assert!(db.search_notes("\"(").unwrap().is_empty());
+
+        db.update_note(note.meta.id, body("Nothing here now")).unwrap();
+        assert!(db.search_notes("dither").unwrap().is_empty());
+        db.delete_note(note.meta.id).unwrap();
+        assert!(db.search_notes("shader").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mention_is_a_whole_word() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("Plan", "", "Blocked on VOX-12 for now").unwrap();
+        db.create_note("Other", "", "VOX-1 and VOX-120 are different issues").unwrap();
+        let found: Vec<i64> = db.notes_mentioning("VOX-12").unwrap().into_iter().map(|note| note.id).collect();
+        assert_eq!(found, [note.meta.id]);
+        assert!(db.notes_mentioning("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn folders_include_empty_ones_and_parents() {
+        let db = Db::in_memory().unwrap();
+        db.create_note("Deep", " projects//voxbase/ ", "").unwrap();
+        db.create_note_folder("archive").unwrap();
+        assert_eq!(db.notes_library().unwrap().folders, ["archive", "projects", "projects/voxbase"]);
+    }
+
+    #[test]
+    fn renaming_a_folder_takes_what_is_inside_but_not_its_namesakes() {
+        let db = Db::in_memory().unwrap();
+        let inside = db.create_note("A", "work", "").unwrap();
+        let nested = db.create_note("B", "work/deep", "").unwrap();
+        let namesake = db.create_note("C", "workshop", "").unwrap();
+
+        db.rename_note_folder("work", "job").unwrap();
+
+        assert_eq!(db.note(inside.meta.id).unwrap().meta.folder, "job");
+        assert_eq!(db.note(nested.meta.id).unwrap().meta.folder, "job/deep");
+        assert_eq!(db.note(namesake.meta.id).unwrap().meta.folder, "workshop");
+        assert_eq!(db.notes_library().unwrap().folders, ["job", "job/deep", "workshop"]);
+        assert!(db.rename_note_folder("job", "job/inner").is_err());
+    }
+
+    #[test]
+    fn deleting_a_folder_keeps_its_notes() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("A", "work/deep", "").unwrap();
+        db.delete_note_folder("work/deep").unwrap();
+        assert_eq!(db.note(note.meta.id).unwrap().meta.folder, "work");
+        assert_eq!(db.notes_library().unwrap().folders, ["work"]);
+    }
+
+    #[test]
+    fn moving_a_note_does_not_count_as_an_edit() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("A", "", "text").unwrap();
+        let moved = db
+            .update_note(note.meta.id, NotePatch { folder: Some("work".to_owned()), ..NotePatch::default() })
+            .unwrap();
+        assert_eq!(moved.meta.updated, note.meta.updated);
+    }
+}

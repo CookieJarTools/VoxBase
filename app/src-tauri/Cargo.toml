@@ -1,0 +1,46 @@
+[package]
+name = "voxbase"
+description = "VoxBase: mail, issues, notes, git, code and the Voxear launcher in one window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# The `_app` suffix keeps the library name apart from the binary's on Windows (rust-lang/cargo#8519).
+name = "voxbase_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+voxbase_core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.12", features = ["tray-icon"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2.8"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2"
+# The development bridge only; see bridge.rs.
+tiny_http = "0.12"
+
+# --- launcher ---
+# The Voxear Launcher's own core crate, in its repository checked out beside this one, so the two never drift.
+voxear_launcher = { path = "../../../VoxearLauncher/crates/voxear_launcher" }
+
+# --- git ---
+
+# --- editor ---
+# Terminals, project search, finding language servers on PATH, opening links in the desktop's apps.
+portable-pty = "0.9"
+regex = "1"
+which = "7"
+open = "5"
+# Reads Whisk's saved settings once, to start the shared settings file from them.
+rusqlite.workspace = true
+
+# --- mail ---
+voxbase_mail = { path = "../../crates/voxbase_mail" }
