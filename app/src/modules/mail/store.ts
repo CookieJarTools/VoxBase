@@ -504,6 +504,8 @@ export const useMail = create<MailState>((set, get) => {
       const composer = get().composer
       if (!composer) return
       set({ composer: null })
+      // A new message closed as it was opened (at most a signature in it) isn't worth a draft.
+      if (composer.draftId === null && JSON.stringify(composer.draft) === composer.saved) return
       try {
         const kept = await call<number | null>('mail.saveDraft', { draftId: composer.draftId, draft: composer.draft })
         if (kept !== null) toast('info', 'Saved to Drafts')
