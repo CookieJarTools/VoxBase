@@ -84,6 +84,9 @@ const PATHS = {
   database: 'M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
   worktree: 'M4 5h6v5H4zM14 14h6v5h-6zM14 5h6v5h-6zM7 10v6.5h7M17 10v4',
+  chart: 'M4 20v-9M10 20V5M16 20v-7M2 20h20',
+  roadmap: 'M3 6h10M7 12h12M5 18h8',
+  blocked: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
   winMin: 'M5 12h14',
   winMax: 'M5 5h14v14H5z'
 }

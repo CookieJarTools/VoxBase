@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { fuzzy } from '../../lib/format'
 import { Icon } from '../../shell/Icon'
-import type { Issue, Status } from './api'
-import { COLOURS, cycleName, cycleState, PRIORITIES, PriorityIcon, shortDate, STATUSES, StatusIcon, SWATCHES } from './meta'
+import type { Issue } from './api'
+import { COLOURS, cycleName, cycleState, PRIORITIES, PriorityIcon, shortDate, StatusIcon, statusesOf, statusProgress, SWATCHES } from './meta'
 import { useIssues, type PickerOption, type PickerRequest } from './store'
 
 /** A small searchable list that opens beside what was clicked: the way every property of an issue is set. */
@@ -125,10 +125,10 @@ function PickerPanel({ request }: { request: PickerRequest }) {
   )
 }
 
-type Anchor = MouseEvent | Element | null
+export type Anchor = MouseEvent | Element | null
 
 /** Where a picker opens: under the element clicked, or under the focused row when opened by a key. */
-function anchor(from: Anchor): { x: number; y: number } {
+export function anchor(from: Anchor): { x: number; y: number } {
   const element = from instanceof Element ? from : from ? from.currentTarget : document.activeElement
   if (from && !(from instanceof Element)) {
     from.preventDefault()
@@ -151,13 +151,47 @@ export function pickColour(from: Anchor, current: string, onPick: (colour: strin
   })
 }
 
-export function pickStatus(from: Anchor, current: Status, onPick: (status: Status) => void) {
+/** Offers one project's statuses. */
+export function pickStatus(from: Anchor, projectId: number, current: string | null, onPick: (status: string) => void) {
+  const all = useIssues.getState().statuses
   useIssues.getState().setPicker({
     ...anchor(from),
     placeholder: 'Set status',
-    options: STATUSES.map((status) => ({ id: status.id, label: status.label, icon: <StatusIcon status={status.id} /> })),
+    options: statusesOf(all, projectId).map((status) => ({ id: status.key, label: status.name, icon: <StatusIcon kind={status.kind} progress={statusProgress(all, status)} color={status.color || undefined} /> })),
     selected: [current],
-    onPick: (id) => onPick(id as Status)
+    onPick: (id) => onPick(id as string)
+  })
+}
+
+/**
+ * Sets the status of several issues, which may be in projects with different workflows. Statuses are offered
+ * by name; an issue whose project has no status of that name takes its first of the same kind.
+ */
+export function pickStatusFor(from: Anchor, issues: Issue[]) {
+  const store = useIssues.getState()
+  const all = store.statuses
+  const names = new Map<string, (typeof all)[number]>()
+  for (const projectId of new Set(issues.map((issue) => issue.projectId))) {
+    for (const status of statusesOf(all, projectId)) if (!names.has(status.name.toLowerCase())) names.set(status.name.toLowerCase(), status)
+  }
+  const shared = issues.every((issue) => issue.status === issues[0].status && issue.projectId === issues[0].projectId)
+  store.setPicker({
+    ...anchor(from),
+    placeholder: issues.length === 1 ? 'Set status' : `Set the status of ${issues.length} issues`,
+    options: [...names].map(([id, status]) => ({ id, label: status.name, icon: <StatusIcon kind={status.kind} progress={statusProgress(all, status)} color={status.color || undefined} /> })),
+    selected: shared ? [all.find((status) => status.projectId === issues[0].projectId && status.key === issues[0].status)?.name.toLowerCase() ?? null] : [],
+    onPick: (name) => {
+      const picked = names.get(name as string)
+      if (!picked) return
+      // One change per target status, so each is a single write.
+      const byStatus = new Map<string, number[]>()
+      for (const issue of issues) {
+        const own = statusesOf(all, issue.projectId)
+        const to = own.find((status) => status.name.toLowerCase() === name) ?? own.find((status) => status.kind === picked.kind)
+        if (to && to.key !== issue.status) byStatus.set(to.key, [...(byStatus.get(to.key) ?? []), issue.id])
+      }
+      for (const [status, ids] of byStatus) void useIssues.getState().patchMany(ids, { status })
+    }
   })
 }
 
@@ -228,14 +262,58 @@ export function pickCycle(from: Anchor, projectId: number, current: number | nul
   })
 }
 
+export function pickMilestone(from: Anchor, projectId: number, current: number | null, onPick: (milestone: number | null) => void) {
+  const milestones = useIssues.getState().milestones.filter((milestone) => milestone.projectId === projectId)
+  useIssues.getState().setPicker({
+    ...anchor(from),
+    placeholder: milestones.length ? 'Set milestone' : 'This project has no milestones yet',
+    options: [
+      { id: null, label: 'No milestone', icon: <Icon name="minus" size={14} /> },
+      ...milestones.map((milestone) => ({ id: milestone.id, label: milestone.name, icon: <Icon name="flag" size={14} />, hint: milestone.target ? shortDate(milestone.target) : undefined }))
+    ],
+    selected: [current],
+    onPick: (id) => onPick(id as number | null)
+  })
+}
+
+/** Offers issues to point at: a parent, or the other end of a relation. */
+export function pickIssue(from: Anchor, placeholder: string, exclude: number[], onPick: (issue: number | null) => void, allowNone = false) {
+  const store = useIssues.getState()
+  const issues = store.issues.filter((issue) => issue.archived === null && !exclude.includes(issue.id)).sort((a, b) => b.updated - a.updated)
+  store.setPicker({
+    ...anchor(from),
+    placeholder,
+    options: [
+      ...(allowNone ? [{ id: null, label: 'None', icon: <Icon name="minus" size={14} /> }] : []),
+      ...issues.map((issue) => {
+        const status = store.statuses.find((entry) => entry.projectId === issue.projectId && entry.key === issue.status)
+        return { id: issue.id, label: `${issue.key} ${issue.title}`, icon: <StatusIcon kind={issue.statusKind} progress={status ? statusProgress(store.statuses, status) : 0} color={status?.color || undefined} /> }
+      })
+    ],
+    selected: [],
+    onPick: (id) => onPick(id as number | null)
+  })
+}
+
 /** The pickers for one stored issue, each writing its change straight away. */
 export const edit = {
-  status: (from: Anchor, issue: Issue) => pickStatus(from, issue.status, (status) => void useIssues.getState().patch(issue.id, { status })),
+  status: (from: Anchor, issue: Issue) => pickStatus(from, issue.projectId, issue.status, (status) => void useIssues.getState().patch(issue.id, { status })),
   priority: (from: Anchor, issue: Issue) => pickPriority(from, issue.priority, (priority) => void useIssues.getState().patch(issue.id, { priority })),
   labels: (from: Anchor, issue: Issue) => pickLabels(from, issue.labels, (labels) => void useIssues.getState().patch(issue.id, { labels })),
   project: (from: Anchor, issue: Issue) =>
     pickProject(from, issue.projectId, (projectId) => {
       if (projectId !== issue.projectId) void useIssues.getState().patch(issue.id, { projectId }).then(() => useIssues.getState().load())
     }),
-  cycle: (from: Anchor, issue: Issue) => pickCycle(from, issue.projectId, issue.cycleId, (cycleId) => void useIssues.getState().patch(issue.id, { cycleId }))
+  cycle: (from: Anchor, issue: Issue) => pickCycle(from, issue.projectId, issue.cycleId, (cycleId) => void useIssues.getState().patch(issue.id, { cycleId })),
+  milestone: (from: Anchor, issue: Issue) => pickMilestone(from, issue.projectId, issue.milestoneId, (milestoneId) => void useIssues.getState().patch(issue.id, { milestoneId })),
+  parent: (from: Anchor, issue: Issue) => {
+    // An issue can't sit under itself or under anything already beneath it.
+    const all = useIssues.getState().issues
+    const below = new Set([issue.id])
+    for (let grew = true; grew; ) {
+      grew = false
+      for (const other of all) if (other.parentId !== null && below.has(other.parentId) && !below.has(other.id)) (below.add(other.id), (grew = true))
+    }
+    pickIssue(from, 'Set parent issue', [...below], (parentId) => void useIssues.getState().patch(issue.id, { parentId }), issue.parentId !== null)
+  }
 }

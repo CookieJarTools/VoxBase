@@ -11,7 +11,8 @@ pub struct Db {
 }
 
 /// Each entry runs once, in order; `user_version` records how many have run.
-const MIGRATIONS: &[&str] = &[crate::issues::SCHEMA, crate::notes::SCHEMA, crate::links::SCHEMA];
+const MIGRATIONS: &[&str] =
+    &[crate::issues::SCHEMA, crate::notes::SCHEMA, crate::links::SCHEMA, crate::issues::SCHEMA_2];
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {

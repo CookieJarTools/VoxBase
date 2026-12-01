@@ -1,0 +1,440 @@
+/* A project's overview page. */
+
+.project-column {
+  display: grid;
+  gap: var(--sp-6);
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--sp-6) var(--sp-5) 64px;
+}
+
+.project-column > * {
+  min-width: 0;
+}
+
+/* ---------- Header ---------- */
+
+.project-header {
+  display: grid;
+  gap: var(--sp-4);
+}
+
+.project-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+
+.project-title h1 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--r-sm);
+}
+
+.project-key {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+.project-props {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+
+.project-prop {
+  width: 150px;
+}
+
+.project-page input[type='date'] {
+  color-scheme: dark;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-edit {
+  height: 32px;
+  margin-left: auto;
+}
+
+/* ---------- Sections ---------- */
+
+.project-section {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.project-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  border-bottom: 1px solid var(--line-faint);
+  padding-bottom: var(--sp-1);
+}
+
+.project-section-head h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.project-section > .hint,
+.project-section > p {
+  margin: 0;
+}
+
+.project-page .icon-btn:disabled {
+  opacity: 0.35;
+  background: none;
+  color: var(--text-faint);
+}
+
+.project-page :is(button, a):focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 1px;
+}
+
+/* ---------- Description ---------- */
+
+.project-description {
+  display: block;
+  width: 100%;
+  margin: 0 calc(var(--sp-2) * -1);
+  padding: var(--sp-2);
+  box-sizing: content-box;
+  border-radius: var(--r-md);
+  text-align: left;
+  transition: background var(--t-fast) var(--ease-out);
+}
+
+.project-description:hover {
+  background: var(--raised);
+}
+
+.project-placeholder {
+  color: var(--text-faint);
+}
+
+.project-description-edit {
+  font-family: var(--font-ui) !important;
+  font-size: var(--text-md) !important;
+  line-height: 1.6;
+}
+
+/* ---------- Progress ---------- */
+
+.project-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--active);
+  overflow: hidden;
+}
+
+.project-bar span {
+  transition: width var(--t-slow) var(--ease-out);
+}
+
+.project-bar-done {
+  background: var(--accent);
+}
+
+.project-bar-started {
+  background: var(--warn);
+}
+
+.project-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  font-size: var(--text-sm);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-legend > span:not(.project-legend-total)::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--active);
+}
+
+.project-legend .project-legend-done::before {
+  background: var(--accent);
+}
+
+.project-legend .project-legend-started::before {
+  background: var(--warn);
+}
+
+.project-legend-total {
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.project-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--text-dim);
+}
+
+.project-target.late {
+  color: var(--danger);
+}
+
+/* ---------- Rows: milestones and statuses ---------- */
+
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--row-dense);
+  margin: 0 calc(var(--sp-2) * -1);
+  padding: 0 var(--sp-1) 0 var(--sp-2);
+  border-radius: var(--r-md);
+}
+
+.project-section > .project-row + .project-row,
+.project-kind > .project-row + .project-row {
+  margin-top: calc(var(--sp-3) * -1 + 1px);
+}
+
+.project-kind > .project-row + .project-row {
+  margin-top: 0;
+}
+
+.project-row:hover,
+.project-row:focus-within {
+  background: var(--raised);
+}
+
+.project-row-icon {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.project-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 500;
+}
+
+.project-link:hover {
+  color: var(--accent-text);
+}
+
+.project-row-meta {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.project-row-date {
+  flex: none;
+  width: 140px;
+  height: 26px;
+}
+
+.project-row-actions {
+  display: flex;
+  flex: none;
+}
+
+.project-milestone-progress {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  width: 190px;
+}
+
+.project-milestone-progress .project-bar {
+  flex: none;
+  width: 80px;
+  height: 4px;
+}
+
+.project-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-3);
+}
+
+.project-add-name {
+  flex: 1;
+  min-width: 180px;
+}
+
+.project-add .btn {
+  height: 32px;
+}
+
+/* ---------- Updates ---------- */
+
+.project-composer {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-faint);
+}
+
+.project-composer textarea.input {
+  background: var(--bg);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+}
+
+.project-health {
+  justify-self: start;
+}
+
+.project-post {
+  justify-self: end;
+}
+
+.project-health-on_track {
+  --project-health: var(--ok);
+}
+
+.project-health-at_risk {
+  --project-health: var(--warn);
+}
+
+.project-health-off_track {
+  --project-health: var(--danger);
+}
+
+.project-health button .dot,
+.project-health button.on,
+.project-health-tag {
+  color: var(--project-health);
+}
+
+.project-health-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.project-update {
+  display: grid;
+  gap: var(--sp-2);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-faint);
+}
+
+.project-composer + .project-update {
+  border-top: none;
+}
+
+.project-update-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.project-update-head .icon-btn {
+  margin-left: auto;
+}
+
+/* ---------- Workflow ---------- */
+
+.project-kind {
+  display: grid;
+}
+
+.project-kind-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+}
+
+.project-kind-head h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+.project-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.project-swatch.default {
+  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+}
+
+/* ---------- Automation ---------- */
+
+.project-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.project-setting-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.project-setting-label {
+  font-weight: 500;
+}
+
+.project-setting select.input {
+  flex: none;
+  width: 140px;
+}
+
+@media (max-width: 620px) {
+  .project-milestone-progress {
+    width: auto;
+  }
+
+  .project-milestone-progress .project-bar {
+    display: none;
+  }
+
+  .project-edit {
+    margin-left: 0;
+  }
+}

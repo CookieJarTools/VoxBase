@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Icon } from '../../shell/Icon'
 import { GrowingText } from './Detail'
-import { addDays, COLOURS, cycleName, PriorityIcon, priorityLabel, shortDate, statusLabel, StatusIcon, today } from './meta'
-import { pickCycle, pickLabels, pickPriority, pickProject, pickStatus } from './Picker'
+import { addDays, COLOURS, cycleName, PriorityIcon, priorityLabel, shortDate, StatusIcon, statusesOf, statusProgress, today } from './meta'
+import { anchor, pickCycle, pickLabels, pickMilestone, pickPriority, pickProject, pickStatus } from './Picker'
 import { useIssues } from './store'
 
-function Dialog({ title, width, onClose, onSubmit, children, foot }: { title: string; width: number; onClose(): void; onSubmit(): void; children: ReactNode; foot: ReactNode }) {
+export function Dialog({ title, width, onClose, onSubmit, children, foot }: { title: string; width: number; onClose(): void; onSubmit(): void; children: ReactNode; foot: ReactNode }) {
   const submit = (event: FormEvent) => {
     event.preventDefault()
     onSubmit()
@@ -38,12 +38,33 @@ export function Composer() {
   const projects = useIssues((s) => s.projects)
   const labels = useIssues((s) => s.labels)
   const cycles = useIssues((s) => s.cycles)
+  const statuses = useIssues((s) => s.statuses)
+  const milestones = useIssues((s) => s.milestones)
+  const templates = useIssues((s) => s.templates)
+  const parent = useIssues((s) => (s.draft.parentId === null ? undefined : s.issues.find((entry) => entry.id === s.draft.parentId)))
   const store = useIssues.getState()
   if (!open) return null
 
   const project = projects.find((entry) => entry.id === draft.projectId)
   const cycle = cycles.find((entry) => entry.id === draft.cycleId)
+  const milestone = milestones.find((entry) => entry.id === draft.milestoneId)
   const ready = !!project && !!draft.title.trim()
+  // With no status chosen, a new issue takes the project's first.
+  const own = project ? statusesOf(statuses, project.id) : []
+  const status = own.find((entry) => entry.key === draft.status) ?? own[0]
+  // Templates for this project, and those that go anywhere.
+  const usable = templates.filter((template) => template.projectId === null || template.projectId === draft.projectId)
+  const pickTemplate = (event: React.MouseEvent) =>
+    store.setPicker({
+      ...anchor(event),
+      placeholder: 'Start from a template',
+      options: usable.map((template) => ({ id: template.id, label: template.name, hint: template.every ? 'Repeats' : undefined })),
+      selected: [],
+      onPick: (id) => {
+        const template = usable.find((entry) => entry.id === id)
+        if (template) useIssues.getState().useTemplate(template)
+      }
+    })
 
   return (
     <Dialog
@@ -65,12 +86,19 @@ export function Composer() {
       }
     >
       <div className="composer-head">
-        <button type="button" className="chip-btn" onClick={(event) => pickProject(event, draft.projectId, (projectId) => store.setDraft({ projectId, cycleId: null }))}>
+        <button type="button" className="chip-btn" onClick={(event) => pickProject(event, draft.projectId, (projectId) => store.setDraft({ projectId, cycleId: null, milestoneId: null, status: null }))}>
           <span className="nav-dot" style={{ ['--dot' as string]: project?.color }} />
           {project?.name ?? 'Choose a project'}
         </button>
         <Icon name="chevron" size={12} />
-        <span>New issue</span>
+        <span>{parent ? `New sub-issue of ${parent.key}` : 'New issue'}</span>
+        {parent && (
+          <button type="button" className="chip-btn composer-from" title="Make this an issue of its own instead" onClick={() => store.setDraft({ parentId: null })}>
+            <Icon name="layers" size={12} />
+            Under {parent.key}
+            <Icon name="close" size={11} />
+          </button>
+        )}
         {draft.from && (
           <button type="button" className="chip-btn composer-from" title="The issue will be linked to this. Click to remove the link." onClick={() => store.setDraft({ from: null })}>
             <Icon name="link" size={12} />
@@ -78,15 +106,24 @@ export function Composer() {
             <Icon name="close" size={11} />
           </button>
         )}
+        <div className="spacer" />
+        {usable.length > 0 && (
+          <button type="button" className="chip-btn" onClick={pickTemplate}>
+            <Icon name="template" size={13} />
+            Template
+          </button>
+        )}
       </div>
       <div className="composer-body">
         <input className="composer-title" aria-label="Title" autoFocus placeholder="Issue title" value={draft.title} onChange={(event) => store.setDraft({ title: event.target.value })} />
         <GrowingText className="composer-description" aria-label="Description" placeholder="Add a description…" value={draft.description} onChange={(description) => store.setDraft({ description })} />
         <div className="composer-props">
-          <button type="button" className="chip-btn" onClick={(event) => pickStatus(event, draft.status, (status) => store.setDraft({ status }))}>
-            <StatusIcon status={draft.status} />
-            {statusLabel(draft.status)}
-          </button>
+          {project && status && (
+            <button type="button" className="chip-btn" onClick={(event) => pickStatus(event, project.id, status.key, (next) => store.setDraft({ status: next }))}>
+              <StatusIcon kind={status.kind} progress={statusProgress(statuses, status)} color={status.color || undefined} />
+              {status.name}
+            </button>
+          )}
           <button type="button" className="chip-btn" onClick={(event) => pickPriority(event, draft.priority, (priority) => store.setDraft({ priority }))}>
             <PriorityIcon priority={draft.priority} />
             {draft.priority ? priorityLabel(draft.priority) : 'Priority'}
@@ -106,6 +143,16 @@ export function Composer() {
               {cycle ? cycleName(cycle) : 'Cycle'}
             </button>
           )}
+          {project && milestones.some((entry) => entry.projectId === project.id) && (
+            <button type="button" className="chip-btn" onClick={(event) => pickMilestone(event, project.id, draft.milestoneId, (milestoneId) => store.setDraft({ milestoneId }))}>
+              <Icon name="flag" size={13} />
+              {milestone ? milestone.name : 'Milestone'}
+            </button>
+          )}
+          <label className="chip-btn composer-estimate">
+            <Icon name="hash" size={13} />
+            <input type="number" min={0} aria-label="Estimate in points" placeholder="Estimate" value={draft.estimate ?? ''} onChange={(event) => store.setDraft({ estimate: event.target.value === '' ? null : Math.max(0, Math.round(Number(event.target.value))) })} />
+          </label>
           <label className="chip-btn">
             <Icon name="calendar" size={13} />
             <span>{draft.due ? shortDate(draft.due) : 'Due date'}</span>

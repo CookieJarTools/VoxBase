@@ -6,5 +6,6 @@ pub mod issues;
 pub mod links;
 pub mod notes;
 pub mod paths;
+pub mod tracker;
 
 pub use db::Db;
