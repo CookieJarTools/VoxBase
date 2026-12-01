@@ -7,7 +7,7 @@ one, bring the changes over, and update the commit here.
 
 | Module | Original | Ported from | What VoxBase holds |
 | --- | --- | --- | --- |
-| Voxear | VoxearLauncher | shared, not ported | Nothing of its own: `app/src-tauri` depends on the launcher's `crates/voxear_launcher` by path (`../VoxearLauncher`), so the launcher repository must be checked out beside this one. A change to the core reaches VoxBase on its next build. Only the UI is a port: the launcher's React UI at `1d667be` (2026-11-30), moved onto the shell's dialogs and menus. |
+| Voxear | VoxearLauncher | shared, not ported | Nothing of its own: `app/src-tauri` depends on the launcher's `crates/voxear_launcher` from its GitHub repository at the commit pinned in `app/src-tauri/Cargo.toml`. Moving that `rev` on takes launcher fixes into VoxBase. `.cargo/config.toml.example` builds against a checkout beside this one instead. Only the UI is a port: the launcher's React UI at `1d667be` (2026-11-30), moved onto the shell's dialogs and menus. |
 | Git | CrumbTree | `99bdb97` (v0.2.0) | `app/src/modules/git`: CrumbTree's git logic, parsers and screens, calling a Rust runner instead of Node. Compact Mode and the `crumbtree://` scheme left out. |
 | Code | Whisk | `bc306c8` (v0.3.2 + 1) | `app/src/modules/editor` and `app/src-tauri/src/editor`: Whisk's editor. Its commit view, push/pull and branch switching go to the Git module; compact mode and the updater left out. |
 | Mail | Postie (EmailTool) | `97b4c0b` (v0.1.4) | `crates/voxbase_mail`: Postie's mail back end, made to build on Windows and run without the daemon. The screens are a React rewrite of Postie's egui ones. |

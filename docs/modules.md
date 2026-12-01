@@ -9,7 +9,7 @@ about itself.
 ```
 crates/voxbase_core/        issues and notes: SQLite, no window, unit-tested
 crates/<other>/             a module's window-free logic, when it has enough to deserve a crate
-../VoxearLauncher/crates/voxear_launcher   the launcher's core, shared with the launcher itself
+(git) voxear_launcher     the launcher's core, from its own repository at a pinned commit
 app/src-tauri/src/
   lib.rs                    the window, and the one Tauri command, `call`
   backend.rs                Ctx (shared state, events) and the router

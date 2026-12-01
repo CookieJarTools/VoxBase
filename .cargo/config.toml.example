@@ -1,0 +1,9 @@
+# Copy this to `.cargo/config.toml` (which git ignores) to build VoxBase against the Voxear Launcher checked out
+# beside it, instead of the commit pinned in app/src-tauri/Cargo.toml. A change to the launcher's core then
+# reaches VoxBase on the next build.
+#
+# While this is in place Cargo rewrites Cargo.lock to say the crate comes from a folder. Don't commit that
+# change: `git checkout Cargo.lock` puts it back.
+
+[patch."https://github.com/CookieJarTools/VoxearLauncher"]
+voxear_launcher = { path = "../VoxearLauncher/crates/voxear_launcher" }

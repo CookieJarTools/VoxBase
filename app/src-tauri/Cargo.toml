@@ -28,8 +28,10 @@ tauri-plugin-single-instance = "2"
 tiny_http = "0.12"
 
 # --- launcher ---
-# The Voxear Launcher's own core crate, in its repository checked out beside this one, so the two never drift.
-voxear_launcher = { path = "../../../VoxearLauncher/crates/voxear_launcher" }
+# The Voxear Launcher's own core crate, at a pinned commit, so a clone builds with nothing beside it. To take
+# launcher fixes into a release, move `rev` on. To build against a checkout next to this repository instead,
+# copy `.cargo/config.toml.example` to `.cargo/config.toml`.
+voxear_launcher = { git = "https://github.com/CookieJarTools/VoxearLauncher", rev = "783f07f915b3b0739a4dec246737e73933c52eb5" }
 
 # --- git ---
 

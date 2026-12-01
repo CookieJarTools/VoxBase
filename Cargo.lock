@@ -5661,6 +5661,7 @@ dependencies = [
 [[package]]
 name = "voxear_launcher"
 version = "0.2.0"
+source = "git+https://github.com/CookieJarTools/VoxearLauncher?rev=783f07f915b3b0739a4dec246737e73933c52eb5#783f07f915b3b0739a4dec246737e73933c52eb5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
