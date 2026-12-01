@@ -1,0 +1,118 @@
+# Builds VoxBase for Windows and Linux and publishes a GitHub release when a version tag is pushed. The
+# release includes the signed update files and the latest.json that VoxBase's own updater reads.
+#
+# Run it by hand (Actions › Release › Run workflow) to build without releasing. The installers are kept as
+# the run's artifacts.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  # The release starts as a draft, so nobody sees it (or updates to it) until every platform's build is on it.
+  draft:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.create.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the app version
+        run: |
+          version=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME doesn't match tauri.conf.json version $version"
+            exit 1
+          fi
+
+      - id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: |
+            **Windows:** download **VoxBase_*_x64-setup.exe** below and run it.
+            **Linux:** download **VoxBase_*_amd64.AppImage**, make it executable and run it. There's also a .deb.
+
+            VoxBase updates itself from here afterwards.
+        run: |
+          # Tags like v0.2.0-beta.1 become pre-releases, which the updater doesn't offer.
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$GITHUB_REF_NAME" -f name="VoxBase $GITHUB_REF_NAME" -f body="$NOTES" \
+            -F draft=true -F prerelease=${{ contains(github.ref_name, '-') }} --jq .id)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: draft
+    # Also runs by hand, when there's no draft to upload to.
+    if: ${{ !failure() && !cancelled() }}
+    strategy:
+      # One at a time: each build adds its platform to the release's latest.json.
+      max-parallel: 1
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+
+      - run: npm ci
+        working-directory: app
+      - run: npm run typecheck
+        working-directory: app
+      - run: npm test
+        working-directory: app
+
+      # The tests run git and use temporary folders the way Linux lays them out; Windows only builds.
+      - name: Run the Rust tests
+        if: runner.os == 'Linux'
+        run: cargo test --workspace --locked
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        with:
+          projectPath: app
+          # Both empty when run by hand, which only builds.
+          releaseId: ${{ needs.draft.outputs.id }}
+          tagName: ${{ needs.draft.outputs.id && github.ref_name || '' }}
+          includeUpdaterJson: true
+
+      - name: Keep the installers
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxbase-${{ runner.os }}
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+
+  publish:
+    needs: [draft, build]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.draft.outputs.id }}" -F draft=false --silent

@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { bytes } from '../lib/format'
 import { useApp } from './app'
 import { Icon } from './Icon'
 import { useShell } from './store'
@@ -73,9 +74,53 @@ export function Settings() {
             />
             {!available && <p className="hint app-settings-note">These two need the VoxBase window. This page is open in a browser, which has no tray and can't start at sign-in.</p>}
           </section>
+          {available && <Updates />}
           <p className="hint app-settings-note">Mail, Git, Code and Voxear each have their own settings, in their own screens.</p>
         </div>
       </div>
     </div>
+  )
+}
+
+function Updates() {
+  const prefs = useApp((s) => s.prefs)
+  const update = useApp((s) => s.update)
+  const app = useApp.getState()
+  const busy = update.step === 'checking' || update.step === 'installing'
+  return (
+    <section className="app-settings-group">
+      <h2>Updates</h2>
+      <div className="app-update">
+        <span className="text" aria-live="polite">
+          VoxBase {prefs.version}
+          <small>
+            {prefs.cannotUpdate ??
+              (update.step === 'checking'
+                ? 'Looking for a newer version…'
+                : update.step === 'current'
+                  ? 'This is the newest version.'
+                  : update.step === 'found'
+                    ? `Version ${update.version} is out.`
+                    : update.step === 'installing'
+                      ? `Downloading ${update.version}: ${bytes(update.downloaded)}${update.total ? ` of ${bytes(update.total)}` : ''}. VoxBase restarts when it is done.`
+                      : 'Updates come from VoxBase\u2019s releases on GitHub and are checked against its signing key.')}
+          </small>
+        </span>
+        {!prefs.cannotUpdate &&
+          (update.step === 'found' ? (
+            <button className="btn btn-sm btn-primary" onClick={() => void app.installUpdate()}>
+              Update and restart
+            </button>
+          ) : (
+            <button className="btn btn-sm" disabled={busy} onClick={() => void app.checkForUpdate()}>
+              Check for updates
+            </button>
+          ))}
+      </div>
+      {update.step === 'found' && update.notes && <p className="hint app-settings-note app-update-notes">{update.notes}</p>}
+      {!prefs.cannotUpdate && (
+        <Toggle on={prefs.checkForUpdates} title="Check when VoxBase starts" text="Tells you when a newer version is out. Nothing is installed until you say so." onChange={(checkForUpdates) => void app.change({ checkForUpdates })} />
+      )}
+    </section>
   )
 }

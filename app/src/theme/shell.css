@@ -556,3 +556,28 @@ textarea:focus-visible {
   border-top: 1px solid var(--line-faint);
   background: var(--surface);
 }
+
+.app-update {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 36px;
+  padding: 6px 10px;
+}
+
+.app-update .text {
+  flex: 1;
+  display: grid;
+}
+
+.app-update .text small {
+  color: var(--text-faint);
+  font-size: var(--text-sm);
+}
+
+.app-update-notes {
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}

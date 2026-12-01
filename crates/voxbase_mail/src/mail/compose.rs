@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn quotes_those_names_in_the_sent_message() {
-        let account = Account { name: "Joseph Cook".into(), email: "joe@example.com".into(), ..Default::default() };
+        let account = Account { name: "Sam Carter".into(), email: "sam@example.com".into(), ..Default::default() };
         let draft = Draft {
             to: "Charlie Ward (CLS-Probate Operations) <charlie.ward@coop.co.uk>".into(),
             subject: "Re: Probate".into(),
