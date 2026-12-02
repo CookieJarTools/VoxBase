@@ -1,6 +1,7 @@
 import { create } from 'zustand'
+import { messageOf } from '../../lib/backend'
 import { fail } from '../../shell/store'
-import { api, type Hit, type Note, type NoteMeta, type NotePatch } from './api'
+import { api, type Hit, type LockState, type Note, type NoteMeta, type NotePatch } from './api'
 
 interface NotesState {
   loaded: boolean
@@ -8,6 +9,13 @@ interface NotesState {
   folders: string[]
   /** The note on screen, with its text. */
   note: Note | null
+  /** A locked note that was asked for while the locked notes are closed. It shows as a lock screen. */
+  sealed: NoteMeta | null
+  /** Whether the locked notes are open. */
+  unlocked: boolean
+  method: LockState['method']
+  /** A note waiting to be locked once the system has confirmed who is there. */
+  locking: NoteMeta | null
   /** True while the text on screen is newer than what is stored. */
   dirty: boolean
   screen: 'note' | 'graph'
@@ -31,6 +39,15 @@ interface NotesState {
   flush(): Promise<void>
   change(id: number, patch: NotePatch): Promise<boolean>
   remove(id: number): Promise<void>
+  /** Opens the locked notes. Returns what went wrong, or null once they are open. */
+  unlock(password?: string): Promise<string | null>
+  /** Closes every locked note again. */
+  lockAll(): Promise<void>
+  /**
+   * Locks a note. While the locked notes are closed this asks for the password first, so a note is never
+   * locked behind a check that hasn't been seen to work.
+   */
+  lockNote(note: NoteMeta | null): void
   createFolder(path: string): Promise<void>
   renameFolder(from: string, to: string): Promise<void>
   deleteFolder(path: string): Promise<void>
@@ -67,23 +84,42 @@ const byTitle = (a: NoteMeta, b: NoteMeta) => a.title.localeCompare(b.title, und
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let searchRun = 0
 
+/** The locked notes close again after this long with nothing clicked or typed in VoxBase. */
+const RELOCK_AFTER = 15 * 60_000
+let lastUse = Date.now()
+const used = () => (lastUse = Date.now())
+window.addEventListener('pointerdown', used, true)
+window.addEventListener('keydown', used, true)
+
 export const useNotes = create<NotesState>((set, get) => {
   const start = prefs()
   const persist = () => {
-    const { note, mode, showLinks, collapsed } = get()
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ last: note?.id ?? null, mode, showLinks, collapsed }))
+    const { note, sealed, mode, showLinks, collapsed } = get()
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ last: note?.id ?? sealed?.id ?? null, mode, showLinks, collapsed }))
   }
   const put = (note: Note) =>
-    set((state) => ({
-      notes: [...state.notes.filter((other) => other.id !== note.id), meta(note)].sort(byTitle),
-      note: state.note?.id === note.id ? { ...note, body: state.dirty ? state.note.body : note.body } : state.note
-    }))
+    set((state) => {
+      const notes = [...state.notes.filter((other) => other.id !== note.id), meta(note)].sort(byTitle)
+      const onScreen = state.note?.id === note.id || state.sealed?.id === note.id
+      // A note locked while the locked notes are closed leaves the screen for its lock screen.
+      if (onScreen && note.locked && !state.unlocked) return { notes, note: null, sealed: meta(note), dirty: false }
+      if (state.note?.id !== note.id) return { notes }
+      return { notes, note: { ...note, body: state.dirty ? state.note.body : note.body } }
+    })
+
+  setInterval(() => {
+    if (get().unlocked && Date.now() - lastUse > RELOCK_AFTER) void get().lockAll()
+  }, 30_000)
 
   return {
     loaded: false,
     notes: [],
     folders: [],
     note: null,
+    sealed: null,
+    unlocked: false,
+    method: null,
+    locking: null,
     dirty: false,
     screen: 'note',
     mode: start.mode,
@@ -96,9 +132,9 @@ export const useNotes = create<NotesState>((set, get) => {
 
     load: async () => {
       try {
-        const library = await api.library()
+        const [library, lock] = await Promise.all([api.library(), api.lockState()])
         const first = !get().loaded
-        set({ ...library, loaded: true })
+        set({ ...library, unlocked: lock.open, method: lock.method, loaded: true })
         // Come back to the note that was open last time.
         if (first && start.last !== null && library.notes.some((note) => note.id === start.last)) await get().open(start.last, false)
       } catch (error) {
@@ -111,9 +147,15 @@ export const useNotes = create<NotesState>((set, get) => {
       const current = get().note
       if (current?.id === id) return set({ screen: 'note' })
       await get().flush()
+      const trail = (state: NotesState) => (remember && current ? [...state.trail.slice(-49), current.id] : state.trail)
+      const wanted = get().notes.find((note) => note.id === id)
+      if (wanted?.locked && !get().unlocked) {
+        set((state) => ({ note: null, sealed: wanted, dirty: false, screen: 'note', trail: trail(state) }))
+        return persist()
+      }
       try {
         const note = await api.get(id)
-        set((state) => ({ note, dirty: false, screen: 'note', trail: remember && current ? [...state.trail.slice(-49), current.id] : state.trail }))
+        set((state) => ({ note, sealed: null, dirty: false, screen: 'note', trail: trail(state) }))
         persist()
       } catch (error) {
         fail(error)
@@ -144,6 +186,7 @@ export const useNotes = create<NotesState>((set, get) => {
           notes: [...state.notes, meta(note)].sort(byTitle),
           folders: folder && !state.folders.includes(folder) ? [...state.folders, folder].sort() : state.folders,
           note,
+          sealed: null,
           dirty: false,
           screen: 'note',
           mode: 'edit',
@@ -211,6 +254,7 @@ export const useNotes = create<NotesState>((set, get) => {
         set((state) => ({
           notes: state.notes.filter((note) => note.id !== id),
           note: state.note?.id === id ? null : state.note,
+          sealed: state.sealed?.id === id ? null : state.sealed,
           dirty: state.note?.id === id ? false : state.dirty,
           trail: state.trail.filter((other) => other !== id)
         }))
@@ -218,6 +262,40 @@ export const useNotes = create<NotesState>((set, get) => {
       } catch (error) {
         fail(error)
       }
+    },
+
+    unlock: async (password) => {
+      try {
+        if (!(await api.unlock(password))) return get().method === 'password' ? "That isn't the password for this computer. Try again." : "The system didn't confirm it's you. Try again."
+        used()
+        const { sealed, locking } = get()
+        set({ ...(await api.library()), unlocked: true, sealed: null, locking: null })
+        if (sealed) await get().open(sealed.id, false)
+        if (locking) await get().change(locking.id, { locked: true })
+        if (get().query.trim()) get().search(get().query)
+        return null
+      } catch (error) {
+        return messageOf(error)
+      }
+    },
+
+    lockAll: async () => {
+      await get().flush()
+      try {
+        await api.lock()
+        const library = await api.library()
+        const open = get().note
+        const closing = open?.locked ? (library.notes.find((note) => note.id === open.id) ?? null) : null
+        set({ ...library, unlocked: false, ...(open?.locked ? { note: null, sealed: closing, dirty: false } : {}) })
+        if (get().query.trim()) get().search(get().query)
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    lockNote: (note) => {
+      if (note && get().unlocked) return void get().change(note.id, { locked: true })
+      set({ locking: note })
     },
 
     createFolder: async (path) => {

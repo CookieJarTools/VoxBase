@@ -99,6 +99,13 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
+            // Windows shows its own prompt over this window when the locked notes are opened.
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main")
+                && let Ok(handle) = window.hwnd()
+            {
+                events.ctx.set_window(handle.0 as isize);
+            }
             events.ctx.add_sink(move |event, payload| _ = handle.emit(event, payload));
             app::add_tray(app.handle())?;
             Ok(())

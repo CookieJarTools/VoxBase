@@ -48,6 +48,14 @@ CREATE TRIGGER notes_search_update AFTER UPDATE OF title, body ON notes BEGIN
 END;
 ";
 
+pub(crate) const SCHEMA_2: &str = "
+-- A locked note opens only once the system has confirmed who is there. That is a lock on the door, not
+-- encryption: the text is still in this file.
+ALTER TABLE notes ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+";
+
+const LOCKED: &str = "This note is locked. Unlock your notes to open it.";
+
 /// `[[Title]]`, `[[Title#heading]]` and `[[Title|shown text]]`.
 static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]\[|#\n]+)(#[^\]\[|\n]*)?(\|[^\]\[\n]*)?\]\]").expect("a valid pattern"));
@@ -64,6 +72,9 @@ pub struct NoteMeta {
     /// Folder path with `/` between levels; empty for the top level.
     pub folder: String,
     pub pinned: bool,
+    /// The note opens only while the locked notes are unlocked. Until then its excerpt, tags and links
+    /// are left empty.
+    pub locked: bool,
     pub created: i64,
     pub updated: i64,
     pub tags: Vec<String>,
@@ -104,6 +115,7 @@ pub struct NotePatch {
     pub body: Option<String>,
     pub folder: Option<String>,
     pub pinned: Option<bool>,
+    pub locked: Option<bool>,
 }
 
 /// What a body links to and how it is tagged. Code is skipped, as in the rendered page.
@@ -188,23 +200,39 @@ fn add_folder(connection: &Connection, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// A note as it may be shown: while the locked notes are closed, a locked one keeps only what the list needs.
+fn shown(mut note: Note, open: bool) -> Note {
+    if note.meta.locked && !open {
+        note.body.clear();
+        note.meta.excerpt.clear();
+        note.meta.tags.clear();
+        note.meta.links.clear();
+    }
+    note
+}
+
 fn load(connection: &Connection, id: i64) -> Result<Note> {
     let (mut meta, body) = connection
-        .query_row("SELECT id, title, folder, pinned, created, updated, body FROM notes WHERE id = ?1", [id], |row| {
-            let body: String = row.get(6)?;
-            let meta = NoteMeta {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                folder: row.get(2)?,
-                pinned: row.get(3)?,
-                created: row.get(4)?,
-                updated: row.get(5)?,
-                tags: Vec::new(),
-                links: Vec::new(),
-                excerpt: excerpt(&body),
-            };
-            Ok((meta, body))
-        })
+        .query_row(
+            "SELECT id, title, folder, pinned, created, updated, body, locked FROM notes WHERE id = ?1",
+            [id],
+            |row| {
+                let body: String = row.get(6)?;
+                let meta = NoteMeta {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    folder: row.get(2)?,
+                    pinned: row.get(3)?,
+                    locked: row.get(7)?,
+                    created: row.get(4)?,
+                    updated: row.get(5)?,
+                    tags: Vec::new(),
+                    links: Vec::new(),
+                    excerpt: excerpt(&body),
+                };
+                Ok((meta, body))
+            },
+        )
         .optional()?
         .context("that note no longer exists")?;
     meta.links = connection
@@ -252,7 +280,8 @@ fn search_query(text: &str) -> Option<String> {
 }
 
 impl Db {
-    pub fn notes_library(&self) -> Result<Library> {
+    /// Everything for the list. `open` says whether the locked notes are unlocked, here and below.
+    pub fn notes_library(&self, open: bool) -> Result<Library> {
         let connection = self.lock();
         let ids: Vec<i64> = connection
             .prepare("SELECT id FROM notes ORDER BY title COLLATE NOCASE")?
@@ -260,7 +289,7 @@ impl Db {
             .collect::<rusqlite::Result<_>>()?;
         let mut notes = Vec::with_capacity(ids.len());
         for id in ids {
-            notes.push(load(&connection, id)?.meta);
+            notes.push(shown(load(&connection, id)?, open).meta);
         }
         let mut folders: BTreeSet<String> = connection
             .prepare("SELECT path FROM note_folders")?
@@ -278,17 +307,21 @@ impl Db {
         Ok(Library { notes, folders: folders.into_iter().collect() })
     }
 
-    pub fn note(&self, id: i64) -> Result<Note> {
-        load(&self.lock(), id)
+    pub fn note(&self, id: i64, open: bool) -> Result<Note> {
+        let note = load(&self.lock(), id)?;
+        ensure!(open || !note.meta.locked, LOCKED);
+        Ok(note)
     }
 
     /// The note with this title, if there is one; this is how a `[[link]]` is followed.
-    pub fn note_by_title(&self, title: &str) -> Result<Option<Note>> {
+    pub fn note_by_title(&self, title: &str, open: bool) -> Result<Option<Note>> {
         let connection = self.lock();
         let id: Option<i64> = connection
             .query_row("SELECT id FROM notes WHERE title = ?1 COLLATE NOCASE", [title.trim()], |row| row.get(0))
             .optional()?;
-        id.map(|id| load(&connection, id)).transpose()
+        let note = id.map(|id| load(&connection, id)).transpose()?;
+        ensure!(open || !note.as_ref().is_some_and(|note| note.meta.locked), LOCKED);
+        Ok(note)
     }
 
     /// Creates a note. An empty title becomes `Untitled`, numbered if that is taken.
@@ -316,11 +349,13 @@ impl Db {
         Ok(note)
     }
 
-    /// Changes a note. Renaming it rewrites the links other notes have to it.
-    pub fn update_note(&self, id: i64, patch: NotePatch) -> Result<Note> {
+    /// Changes a note. Renaming it rewrites the links other notes have to it. A locked note can be renamed,
+    /// moved and pinned while closed, but its text and its lock only change once it is open.
+    pub fn update_note(&self, id: i64, patch: NotePatch, open: bool) -> Result<Note> {
         let mut connection = self.lock();
         let transaction = connection.transaction()?;
         let before = load(&transaction, id)?;
+        ensure!(open || !before.meta.locked || (patch.body.is_none() && patch.locked.is_none()), LOCKED);
         let mut changed = false;
         if let Some(title) = &patch.title {
             let title = clean_title(title)?;
@@ -346,17 +381,24 @@ impl Db {
         if let Some(pinned) = patch.pinned {
             transaction.execute("UPDATE notes SET pinned = ?2 WHERE id = ?1", params![id, pinned])?;
         }
+        if let Some(locked) = patch.locked {
+            transaction.execute("UPDATE notes SET locked = ?2 WHERE id = ?1", params![id, locked])?;
+        }
         // Moving or pinning a note isn't an edit, so it keeps its place in "recently edited".
         if changed {
             transaction.execute("UPDATE notes SET updated = ?2 WHERE id = ?1", [id, now()])?;
         }
         let note = load(&transaction, id)?;
         transaction.commit()?;
-        Ok(note)
+        Ok(shown(note, open))
     }
 
-    pub fn delete_note(&self, id: i64) -> Result<()> {
-        self.lock().execute("DELETE FROM notes WHERE id = ?1", [id])?;
+    pub fn delete_note(&self, id: i64, open: bool) -> Result<()> {
+        let connection = self.lock();
+        let locked: Option<bool> =
+            connection.query_row("SELECT locked FROM notes WHERE id = ?1", [id], |row| row.get(0)).optional()?;
+        ensure!(open || locked != Some(true), "This note is locked. Unlock your notes to delete it.");
+        connection.execute("DELETE FROM notes WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -410,14 +452,16 @@ impl Db {
     }
 
     /// The notes whose text contains `text` as a whole word, such as an issue key. Most recently edited first.
-    pub fn notes_mentioning(&self, text: &str) -> Result<Vec<NoteMeta>> {
+    pub fn notes_mentioning(&self, text: &str, open: bool) -> Result<Vec<NoteMeta>> {
         if text.trim().is_empty() {
             return Ok(Vec::new());
         }
         let connection = self.lock();
         let candidates: Vec<(i64, String)> = connection
-            .prepare("SELECT id, body FROM notes WHERE instr(body, ?1) > 0 ORDER BY updated DESC")?
-            .query_map([text], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .prepare(
+                "SELECT id, body FROM notes WHERE instr(body, ?1) > 0 AND (?2 OR NOT locked) ORDER BY updated DESC",
+            )?
+            .query_map(params![text, open], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<rusqlite::Result<_>>()?;
         // `VOX-12` must not count as a mention inside `VOX-120` or `XVOX-12`.
         let whole = |body: &str| {
@@ -435,16 +479,19 @@ impl Db {
             .collect()
     }
 
-    /// Full-text search over titles and bodies, best match first.
-    pub fn search_notes(&self, text: &str) -> Result<Vec<Hit>> {
+    /// Full-text search over titles and bodies, best match first. Locked notes are only searched while open.
+    pub fn search_notes(&self, text: &str, open: bool) -> Result<Vec<Hit>> {
         let Some(query) = search_query(text) else { return Ok(Vec::new()) };
         let connection = self.lock();
         let hits = connection
             .prepare(
                 "SELECT rowid, title, snippet(note_search, 1, char(1), char(2), '…', 14) FROM note_search \
-                 WHERE note_search MATCH ?1 ORDER BY bm25(note_search, 8.0, 1.0) LIMIT 50",
+                 WHERE note_search MATCH ?1 AND (?2 OR rowid NOT IN (SELECT id FROM notes WHERE locked)) \
+                 ORDER BY bm25(note_search, 8.0, 1.0) LIMIT 50",
             )?
-            .query_map([query], |row| Ok(Hit { id: row.get(0)?, title: row.get(1)?, snippet: row.get(2)? }))?
+            .query_map(params![query, open], |row| {
+                Ok(Hit { id: row.get(0)?, title: row.get(1)?, snippet: row.get(2)? })
+            })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(hits)
     }
@@ -480,9 +527,10 @@ mod tests {
         let target = db.create_note("Roadmap", "", "").unwrap();
         let linking = db.create_note("Home", "", "[[roadmap]], [[Roadmap#Q1|first quarter]] and [[Other]]").unwrap();
 
-        db.update_note(target.meta.id, NotePatch { title: Some("Plan".to_owned()), ..NotePatch::default() }).unwrap();
+        db.update_note(target.meta.id, NotePatch { title: Some("Plan".to_owned()), ..NotePatch::default() }, true)
+            .unwrap();
 
-        let after = db.note(linking.meta.id).unwrap();
+        let after = db.note(linking.meta.id, true).unwrap();
         assert_eq!(after.body, "[[Plan]], [[Plan#Q1|first quarter]] and [[Other]]");
         assert_eq!(after.meta.links, ["Other", "Plan"]);
     }
@@ -494,13 +542,21 @@ mod tests {
         assert!(db.create_note("roadmap", "elsewhere", "").is_err());
         let second = db.create_note("Other", "", "").unwrap();
         assert!(
-            db.update_note(second.meta.id, NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() })
-                .is_err()
+            db.update_note(
+                second.meta.id,
+                NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() },
+                true
+            )
+            .is_err()
         );
         // A note may change the case of its own title.
         assert!(
-            db.update_note(first.meta.id, NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() })
-                .is_ok()
+            db.update_note(
+                first.meta.id,
+                NotePatch { title: Some("ROADMAP".to_owned()), ..NotePatch::default() },
+                true
+            )
+            .is_ok()
         );
     }
 
@@ -518,15 +574,15 @@ mod tests {
         let note = db.create_note("Shader ideas", "", "Try a dithered outline pass").unwrap();
         db.create_note("Groceries", "", "milk, eggs").unwrap();
 
-        assert_eq!(db.search_notes("dither").unwrap().len(), 1);
-        assert_eq!(db.search_notes("shader").unwrap()[0].id, note.meta.id);
-        assert!(db.search_notes("outline pass").unwrap()[0].snippet.contains('\u{1}'));
-        assert!(db.search_notes("\"(").unwrap().is_empty());
+        assert_eq!(db.search_notes("dither", true).unwrap().len(), 1);
+        assert_eq!(db.search_notes("shader", true).unwrap()[0].id, note.meta.id);
+        assert!(db.search_notes("outline pass", true).unwrap()[0].snippet.contains('\u{1}'));
+        assert!(db.search_notes("\"(", true).unwrap().is_empty());
 
-        db.update_note(note.meta.id, body("Nothing here now")).unwrap();
-        assert!(db.search_notes("dither").unwrap().is_empty());
-        db.delete_note(note.meta.id).unwrap();
-        assert!(db.search_notes("shader").unwrap().is_empty());
+        db.update_note(note.meta.id, body("Nothing here now"), true).unwrap();
+        assert!(db.search_notes("dither", true).unwrap().is_empty());
+        db.delete_note(note.meta.id, true).unwrap();
+        assert!(db.search_notes("shader", true).unwrap().is_empty());
     }
 
     #[test]
@@ -534,9 +590,9 @@ mod tests {
         let db = Db::in_memory().unwrap();
         let note = db.create_note("Plan", "", "Blocked on VOX-12 for now").unwrap();
         db.create_note("Other", "", "VOX-1 and VOX-120 are different issues").unwrap();
-        let found: Vec<i64> = db.notes_mentioning("VOX-12").unwrap().into_iter().map(|note| note.id).collect();
+        let found: Vec<i64> = db.notes_mentioning("VOX-12", true).unwrap().into_iter().map(|note| note.id).collect();
         assert_eq!(found, [note.meta.id]);
-        assert!(db.notes_mentioning("").unwrap().is_empty());
+        assert!(db.notes_mentioning("", true).unwrap().is_empty());
     }
 
     #[test]
@@ -544,7 +600,7 @@ mod tests {
         let db = Db::in_memory().unwrap();
         db.create_note("Deep", " projects//voxbase/ ", "").unwrap();
         db.create_note_folder("archive").unwrap();
-        assert_eq!(db.notes_library().unwrap().folders, ["archive", "projects", "projects/voxbase"]);
+        assert_eq!(db.notes_library(true).unwrap().folders, ["archive", "projects", "projects/voxbase"]);
     }
 
     #[test]
@@ -556,10 +612,10 @@ mod tests {
 
         db.rename_note_folder("work", "job").unwrap();
 
-        assert_eq!(db.note(inside.meta.id).unwrap().meta.folder, "job");
-        assert_eq!(db.note(nested.meta.id).unwrap().meta.folder, "job/deep");
-        assert_eq!(db.note(namesake.meta.id).unwrap().meta.folder, "workshop");
-        assert_eq!(db.notes_library().unwrap().folders, ["job", "job/deep", "workshop"]);
+        assert_eq!(db.note(inside.meta.id, true).unwrap().meta.folder, "job");
+        assert_eq!(db.note(nested.meta.id, true).unwrap().meta.folder, "job/deep");
+        assert_eq!(db.note(namesake.meta.id, true).unwrap().meta.folder, "workshop");
+        assert_eq!(db.notes_library(true).unwrap().folders, ["job", "job/deep", "workshop"]);
         assert!(db.rename_note_folder("job", "job/inner").is_err());
     }
 
@@ -568,8 +624,8 @@ mod tests {
         let db = Db::in_memory().unwrap();
         let note = db.create_note("A", "work/deep", "").unwrap();
         db.delete_note_folder("work/deep").unwrap();
-        assert_eq!(db.note(note.meta.id).unwrap().meta.folder, "work");
-        assert_eq!(db.notes_library().unwrap().folders, ["work"]);
+        assert_eq!(db.note(note.meta.id, true).unwrap().meta.folder, "work");
+        assert_eq!(db.notes_library(true).unwrap().folders, ["work"]);
     }
 
     #[test]
@@ -577,8 +633,61 @@ mod tests {
         let db = Db::in_memory().unwrap();
         let note = db.create_note("A", "", "text").unwrap();
         let moved = db
-            .update_note(note.meta.id, NotePatch { folder: Some("work".to_owned()), ..NotePatch::default() })
+            .update_note(note.meta.id, NotePatch { folder: Some("work".to_owned()), ..NotePatch::default() }, true)
             .unwrap();
         assert_eq!(moved.meta.updated, note.meta.updated);
+    }
+
+    #[test]
+    fn a_locked_note_gives_nothing_away_until_it_is_open() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("Secrets", "", "The code is VOX-12 #private [[Vault]]").unwrap();
+        let lock = || NotePatch { locked: Some(true), ..NotePatch::default() };
+        // Locking needs nothing; what comes back is already closed.
+        let locked = db.update_note(note.meta.id, lock(), false).unwrap();
+        assert!(locked.meta.locked && locked.body.is_empty() && locked.meta.tags.is_empty());
+
+        let listed = &db.notes_library(false).unwrap().notes[0];
+        assert_eq!(listed.title, "Secrets");
+        assert!(listed.excerpt.is_empty() && listed.tags.is_empty() && listed.links.is_empty());
+        assert!(db.note(note.meta.id, false).is_err());
+        assert!(db.note_by_title("secrets", false).is_err());
+        assert!(db.search_notes("code", false).unwrap().is_empty());
+        assert!(db.notes_mentioning("VOX-12", false).unwrap().is_empty());
+
+        let listed = &db.notes_library(true).unwrap().notes[0];
+        assert_eq!(
+            (listed.tags.as_slice(), listed.links.as_slice()),
+            (["private".to_owned()].as_slice(), ["Vault".to_owned()].as_slice())
+        );
+        assert_eq!(db.note(note.meta.id, true).unwrap().body, "The code is VOX-12 #private [[Vault]]");
+        assert_eq!(db.search_notes("code", true).unwrap().len(), 1);
+        assert_eq!(db.notes_mentioning("VOX-12", true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_closed_locked_note_can_be_moved_but_not_edited_unlocked_or_deleted() {
+        let db = Db::in_memory().unwrap();
+        let note = db.create_note("Secrets", "", "text").unwrap();
+        let id = note.meta.id;
+        db.update_note(id, NotePatch { locked: Some(true), ..NotePatch::default() }, false).unwrap();
+
+        assert!(db.update_note(id, body("replaced"), false).is_err());
+        assert!(db.update_note(id, NotePatch { locked: Some(false), ..NotePatch::default() }, false).is_err());
+        assert!(db.delete_note(id, false).is_err());
+        let moved = db
+            .update_note(
+                id,
+                NotePatch { folder: Some("safe".to_owned()), pinned: Some(true), ..NotePatch::default() },
+                false,
+            )
+            .unwrap();
+        assert!(moved.meta.folder == "safe" && moved.meta.pinned && moved.body.is_empty());
+
+        assert_eq!(db.update_note(id, body("replaced"), true).unwrap().body, "replaced");
+        assert!(
+            !db.update_note(id, NotePatch { locked: Some(false), ..NotePatch::default() }, true).unwrap().meta.locked
+        );
+        db.delete_note(id, false).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ago } from '../../lib/format'
 import { call } from '../../lib/backend'
 import { Icon } from '../../shell/Icon'
@@ -6,7 +6,7 @@ import { Linked, RefRow } from '../../shell/Linked'
 import { describeRef, issueKeyPattern, links, openRef, useMentions, type LinkInfo } from '../../shell/links'
 import { Prose } from '../../shell/Prose'
 import { fail, menuAt } from '../../shell/store'
-import type { Note } from './api'
+import type { Note, NoteMeta } from './api'
 import { Editor } from './Editor'
 import { Graph } from './Graph'
 import { noteMenu } from './Nav'
@@ -15,8 +15,10 @@ import { backlinks, useNotes } from './store'
 export function View() {
   const loaded = useNotes((s) => s.loaded)
   const note = useNotes((s) => s.note)
+  const sealed = useNotes((s) => s.sealed)
   const screen = useNotes((s) => s.screen)
   const count = useNotes((s) => s.notes.length)
+  const locking = useNotes((s) => s.locking)
 
   useEffect(() => {
     void useNotes.getState().load()
@@ -31,7 +33,79 @@ export function View() {
   }, [])
 
   if (!loaded) return <div className="view notes" />
-  return <div className="view notes">{screen === 'graph' && count > 0 ? <GraphScreen /> : note ? <Page note={note} /> : <Home />}</div>
+  return (
+    <div className="view notes">
+      {screen === 'graph' && count > 0 ? <GraphScreen /> : note ? <Page note={note} /> : sealed ? <Sealed key={sealed.id} note={sealed} /> : <Home />}
+      {locking && (
+        <div className="overlay" onMouseDown={() => useNotes.getState().lockNote(null)} onKeyDown={(event) => event.key === 'Escape' && useNotes.getState().lockNote(null)}>
+          <div className="dialog note-locking" role="dialog" aria-label={`Lock ${locking.title}`} onMouseDown={(event) => event.stopPropagation()}>
+            <Sealed note={locking} locking />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Asks the system to confirm who is there: in place of a locked note that is still closed, or, with
+ * `locking`, before a note is locked for the first time since VoxBase started.
+ */
+function Sealed({ note, locking = false }: { note: NoteMeta; locking?: boolean }) {
+  const method = useNotes((s) => s.method)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const field = useRef<HTMLInputElement>(null)
+
+  const unlock = async (event: FormEvent) => {
+    event.preventDefault()
+    if (busy || (method === 'password' && !password)) return
+    setBusy(true)
+    setProblem(null)
+    const wrong = await useNotes.getState().unlock(method === 'password' ? password : undefined)
+    // Once the notes are open this screen is gone; it only carries on after a refusal.
+    if (wrong === null) return
+    setPassword('')
+    setProblem(wrong)
+    setBusy(false)
+    requestAnimationFrame(() => field.current?.focus())
+  }
+
+  return (
+    <form className="empty note-sealed" onSubmit={(event) => void unlock(event)}>
+      <Icon className="empty-art" name="lock" size={30} strokeWidth={1.4} />
+      <h2>{locking ? `Lock ${note.title}` : `${note.title} is locked`}</h2>
+      {method === 'password' && (
+        <>
+          <p>{locking ? 'Enter the password you sign in to this computer with. The note will need it to open from now on.' : 'Enter the password you sign in to this computer with. It opens every locked note until you lock them again.'}</p>
+          <label className="field">
+            <span className="label">Password</span>
+            <input ref={field} className="input" type="password" autoFocus autoComplete="off" value={password} disabled={busy} aria-invalid={problem !== null} aria-describedby="note-sealed-problem" onChange={(event) => setPassword(event.target.value)} />
+          </label>
+        </>
+      )}
+      {method === 'prompt' && <p>{locking ? "Your computer will ask you to confirm it's you. The note will need that to open from now on." : "Your computer will ask you to confirm it's you. That opens every locked note until you lock them again."}</p>}
+      {method === null && <p>VoxBase can't check the system password on this computer, so this note stays closed here.</p>}
+      {problem && (
+        <p id="note-sealed-problem" className="note-sealed-problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="empty-actions">
+        {locking && (
+          <button type="button" className="btn btn-ghost" onClick={() => useNotes.getState().lockNote(null)}>
+            Cancel
+          </button>
+        )}
+        {method !== null && (
+          <button type="submit" className="btn btn-primary" disabled={busy || (method === 'password' && !password)}>
+            {busy ? 'Checking…' : locking ? 'Lock note' : 'Unlock notes'}
+          </button>
+        )}
+      </div>
+    </form>
+  )
 }
 
 function GraphScreen() {
@@ -52,6 +126,7 @@ function GraphScreen() {
 
 function Home() {
   const notes = useNotes((s) => s.notes)
+  const unlocked = useNotes((s) => s.unlocked)
   const store = useNotes.getState()
   const recent = [...notes].sort((a, b) => b.updated - a.updated).slice(0, 12)
   if (notes.length === 0) {
@@ -85,8 +160,11 @@ function Home() {
         <div className="note-cards">
           {recent.map((note) => (
             <button key={note.id} className="note-card" onClick={() => void store.open(note.id)} onContextMenu={(event) => menuAt(event, noteMenu(note))}>
-              <span className="note-card-title">{note.title}</span>
-              <span className="note-card-text">{note.excerpt || 'Empty note'}</span>
+              <span className="note-card-title">
+                {note.locked && <Icon name="lock" size={13} />}
+                {note.title}
+              </span>
+              <span className="note-card-text">{note.locked && !unlocked ? 'Locked' : note.excerpt || 'Empty note'}</span>
               <span className="note-card-foot">
                 {note.folder && <span>{note.folder}</span>}
                 <span>{ago(note.updated)}</span>
@@ -177,6 +255,11 @@ function Page({ note }: { note: Note }) {
           <button className={`icon-btn ${note.pinned ? 'on' : ''}`} title={note.pinned ? 'Unpin' : 'Pin'} aria-pressed={note.pinned} onClick={() => void store.change(note.id, { pinned: !note.pinned })}>
             <Icon name="pin" size={15} />
           </button>
+          {note.locked && (
+            <button className="icon-btn on" title="Lock notes now" onClick={() => void store.lockAll()}>
+              <Icon name="lock" size={15} />
+            </button>
+          )}
           <button className={`icon-btn ${showLinks ? 'on' : ''}`} title={showLinks ? 'Hide links' : 'Show links'} aria-pressed={showLinks} onClick={() => store.setShowLinks(!showLinks)}>
             <Icon name="link" size={15} />
           </button>

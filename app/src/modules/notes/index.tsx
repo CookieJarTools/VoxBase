@@ -45,18 +45,19 @@ function commands(): PaletteCommand[] {
     { label: 'New note', hint: 'Ctrl N', icon: 'plus', run: () => void store.create() },
     { label: "Open today's note", hint: 'Ctrl D', icon: 'calendar', run: () => void store.daily() },
     { label: 'Show the notes graph', hint: 'Ctrl G', icon: 'graph', run: () => store.setScreen('graph') },
+    ...(store.unlocked && store.notes.some((note) => note.locked) ? [{ label: 'Lock notes now', icon: 'lock' as const, run: () => void store.lockAll() }] : []),
     { label: store.mode === 'edit' ? 'Read this note' : 'Edit this note', hint: 'Ctrl E', icon: store.mode === 'edit' ? 'eye' : 'edit', run: () => store.setMode(store.mode === 'edit' ? 'read' : 'edit') }
   ]
   const open = store.note
   if (open) list.push({ label: `Delete the note ${open.title}`, icon: 'trash', run: () => void deleteNote(open) })
   for (const note of store.notes) {
-    list.push({ label: note.title, hint: note.folder ? `Note in ${note.folder}` : 'Note', icon: 'note', run: () => void store.open(note.id) })
+    list.push({ label: note.title, hint: note.folder ? `Note in ${note.folder}` : 'Note', icon: note.locked ? 'lock' : 'note', run: () => void store.open(note.id) })
   }
   // A palette entry may be run from another module; bring this one forward first.
   return list.map((command) => ({ ...command, run: () => (useShell.getState().setModule('notes'), command.run()) }))
 }
 
-const info = (note: NoteMeta): LinkInfo => ({ ref: `note:${note.id}`, title: note.title, hint: note.folder || undefined, icon: 'note' })
+const info = (note: NoteMeta): LinkInfo => ({ ref: `note:${note.id}`, title: note.title, hint: note.folder || undefined, icon: note.locked ? 'lock' : 'note' })
 
 async function library(): Promise<NoteMeta[]> {
   if (!useNotes.getState().loaded) await useNotes.getState().load()

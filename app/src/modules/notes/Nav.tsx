@@ -19,10 +19,23 @@ export async function moveNote(note: NoteMeta) {
   if (folder !== null && folder !== note.folder) void useNotes.getState().change(note.id, { folder })
 }
 
+/** Locking is offered where the system can check who is there. A locked note has to be open before its lock comes off. */
+function lockEntries(note: NoteMeta): MenuEntry[] {
+  const store = useNotes.getState()
+  if (store.method === null) return []
+  if (!note.locked) return [{ label: 'Lock note', icon: 'lock', run: () => store.lockNote(note) }]
+  if (!store.unlocked) return [{ label: 'Unlock notes', icon: 'lock', run: () => void store.open(note.id) }]
+  return [
+    { label: 'Remove lock', icon: 'lock', run: () => void store.change(note.id, { locked: false }) },
+    { label: 'Lock notes now', icon: 'lock', run: () => void store.lockAll() }
+  ]
+}
+
 export function noteMenu(note: NoteMeta): MenuEntry[] {
   const store = useNotes.getState()
   return [
     { label: note.pinned ? 'Unpin' : 'Pin', icon: 'pin', run: () => void store.change(note.id, { pinned: !note.pinned }) },
+    ...lockEntries(note),
     { label: 'Rename', icon: 'edit', run: () => void renameNote(note) },
     { label: 'Move to folder', icon: 'folder', run: () => void moveNote(note) },
     { label: 'Copy link', icon: 'link', run: () => void navigator.clipboard?.writeText(`[[${note.title}]]`) },
@@ -70,7 +83,7 @@ function folderMenu(path: string, count: number): MenuEntry[] {
 }
 
 function NoteItem({ note, depth }: { note: NoteMeta; depth: number }) {
-  const active = useNotes((s) => s.note?.id === note.id && s.screen === 'note')
+  const active = useNotes((s) => (s.note ?? s.sealed)?.id === note.id && s.screen === 'note')
   return (
     <button
       className={`nav-item ${active ? 'active' : ''}`}
@@ -78,7 +91,7 @@ function NoteItem({ note, depth }: { note: NoteMeta; depth: number }) {
       onClick={() => void useNotes.getState().open(note.id)}
       onContextMenu={(event) => menuAt(event, noteMenu(note))}
     >
-      <Icon name="note" size={15} />
+      <Icon name={note.locked ? 'lock' : 'note'} size={15} />
       <span className="nav-label">{note.title}</span>
     </button>
   )
@@ -127,6 +140,7 @@ export function Nav() {
   const hits = useNotes((s) => s.hits)
   const tag = useNotes((s) => s.tag)
   const screen = useNotes((s) => s.screen)
+  const unlocked = useNotes((s) => s.unlocked)
   const store = useNotes.getState()
 
   const tags = new Map<string, number>()
@@ -162,6 +176,12 @@ export function Nav() {
             <Icon name="graph" size={15} />
             <span className="nav-label">Graph</span>
           </button>
+          {unlocked && notes.some((note) => note.locked) && (
+            <button className="nav-item" title="Close the locked notes again" onClick={() => void store.lockAll()}>
+              <Icon name="lock" size={15} />
+              <span className="nav-label">Lock notes now</span>
+            </button>
+          )}
 
           {pinned.length > 0 && <div className="nav-heading">Pinned</div>}
           {pinned.map((note) => (

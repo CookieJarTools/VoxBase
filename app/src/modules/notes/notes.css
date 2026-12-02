@@ -200,3 +200,30 @@
   width: 100%;
   cursor: grab;
 }
+
+/* ---------- Locked notes ---------- */
+
+.note-sealed .field {
+  width: 260px;
+  text-align: left;
+}
+
+.empty .note-sealed-problem {
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+
+.note-locking {
+  padding: var(--sp-6) var(--sp-6) var(--sp-5);
+}
+
+.note-locking .note-sealed {
+  margin: 0;
+  animation: none;
+}
+
+.note-card-title svg {
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--text-faint);
+}

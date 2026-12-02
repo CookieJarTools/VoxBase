@@ -6,6 +6,8 @@ export interface NoteMeta {
   /** Folder path with `/` between levels; empty for the top level. */
   folder: string
   pinned: boolean
+  /** The note opens only while the locked notes are unlocked. Until then its excerpt, tags and links are empty. */
+  locked: boolean
   created: number
   updated: number
   tags: string[]
@@ -30,7 +32,14 @@ export interface Hit {
   snippet: string
 }
 
-export type NotePatch = Partial<Pick<Note, 'title' | 'body' | 'folder' | 'pinned'>>
+export type NotePatch = Partial<Pick<Note, 'title' | 'body' | 'folder' | 'pinned' | 'locked'>>
+
+export interface LockState {
+  /** Whether the locked notes are open. */
+  open: boolean
+  /** How the system checks who is there: its own prompt, or the account's password typed into VoxBase. Null where it can't. */
+  method: 'prompt' | 'password' | null
+}
 
 export const api = {
   library: () => call<Library>('notes.library'),
@@ -42,6 +51,10 @@ export const api = {
   createFolder: (path: string) => call<string>('notes.createFolder', { path }),
   renameFolder: (from: string, to: string) => call<string>('notes.renameFolder', { from, to }),
   deleteFolder: (path: string) => call('notes.deleteFolder', { path }),
+  lockState: () => call<LockState>('notes.lockState'),
+  /** Opens the locked notes if the system confirms who is there. False for a wrong password or a cancelled prompt. */
+  unlock: (password?: string) => call<boolean>('notes.unlock', { password }),
+  lock: () => call('notes.lock'),
   search: (query: string) => call<Hit[]>('notes.search', { query }),
   /** The notes whose text mentions `query` as a whole word, such as an issue key. */
   mentioning: (query: string) => call<NoteMeta[]>('notes.mentioning', { query })

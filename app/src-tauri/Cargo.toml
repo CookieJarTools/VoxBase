@@ -16,6 +16,8 @@ tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
 voxbase_core.workspace = true
+# Asks the system who is at the keyboard, for the locked notes.
+voxbase_auth = { path = "../../crates/voxbase_auth" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

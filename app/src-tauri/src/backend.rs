@@ -5,6 +5,7 @@
 //! mail) goes back as an event through [`Ctx::emit`].
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
@@ -21,6 +22,10 @@ pub struct Ctx {
     pub db: Db,
     /// VoxBase's own folder; a module keeps its files in a folder of its own inside it.
     pub home: PathBuf,
+    /// Whether the locked notes are open. They start closed each time VoxBase starts.
+    pub notes_open: AtomicBool,
+    /// The window's handle where the system needs one to show a prompt over; 0 for none.
+    window: AtomicIsize,
     sinks: Mutex<Vec<Sink>>,
 }
 
@@ -31,6 +36,15 @@ impl Ctx {
         for sink in self.sinks.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
             sink(event, &payload);
         }
+    }
+
+    pub fn window(&self) -> Option<isize> {
+        Some(self.window.load(Ordering::Relaxed)).filter(|handle| *handle != 0)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_window(&self, handle: isize) {
+        self.window.store(handle, Ordering::Relaxed);
     }
 
     pub fn add_sink(&self, sink: impl Fn(&str, &Value) + Send + Sync + 'static) {
@@ -50,7 +64,7 @@ impl Backend {
     pub fn new() -> Result<Self> {
         let home = voxbase_core::paths::home()?;
         let db = Db::open(&home.join("voxbase.db"))?;
-        let ctx = Arc::new(Ctx { db, home, sinks: Mutex::new(Vec::new()) });
+        let ctx = Arc::new(Ctx { db, home, notes_open: AtomicBool::new(false), window: AtomicIsize::new(0), sinks: Mutex::new(Vec::new()) });
         Ok(Self {
             launcher: crate::launcher::State::new(&ctx)?,
             git: crate::git::State::new(&ctx)?,
