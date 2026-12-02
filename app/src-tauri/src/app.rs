@@ -116,6 +116,11 @@ pub fn app_set_prefs(app: AppHandle, state: tauri::State<'_, State>, prefs: NewP
 
     let launcher = app.autolaunch();
     if prefs.start_at_sign_in != launcher.is_enabled().unwrap_or(false) {
+        // The entry records where this copy is. A development build sits in the project's build folder,
+        // which may not be there at sign-in and goes stale on the next build.
+        if prefs.start_at_sign_in && cfg!(debug_assertions) {
+            return Err("This is a development build, so it can't be set to start when you sign in. Turn this on in the installed VoxBase instead.".into());
+        }
         let changed = if prefs.start_at_sign_in { launcher.enable() } else { launcher.disable() };
         changed.map_err(|error| format!("VoxBase couldn't change whether it starts when you sign in: {error}"))?;
     }
