@@ -28,6 +28,10 @@ const AUTHORIZE: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/au
 const TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 const SCOPES: &str =
     "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access";
+/// What the first sign-in asks for: `openid email` add an ID token to the reply, which says which account the
+/// browser signed in to. Refreshing keeps to `SCOPES`, as tokens saved before this was added were granted.
+const SIGN_IN_SCOPES: &str = "https://outlook.office.com/IMAP.AccessAsUser.All \
+                              https://outlook.office.com/SMTP.Send offline_access openid email";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub fn client_id() -> String {
@@ -46,6 +50,8 @@ pub struct Tokens {
     pub access: String,
     pub refresh: String,
     pub expires: Instant,
+    /// The address of the account that signed in, when Microsoft said.
+    pub signed_in_as: Option<String>,
 }
 
 static CACHE: Mutex<Option<HashMap<String, (String, Instant)>>> = Mutex::new(None);
@@ -62,7 +68,7 @@ pub fn access_token(vault: &Vault, account: &Account) -> Result<String> {
         .password(&account.id)
         .filter(|token| !token.is_empty())
         .ok_or_else(|| anyhow!("Sign in to {} with Microsoft again, in Settings.", account.email))?;
-    let tokens = post_token(&[("grant_type", "refresh_token"), ("refresh_token", &refresh)])?;
+    let tokens = post_token(SCOPES, &[("grant_type", "refresh_token"), ("refresh_token", &refresh)])?;
     // Microsoft hands back a new refresh token each time; keep the newest.
     if tokens.refresh != refresh {
         vault.set_password(&account.id, &tokens.refresh)?;
@@ -100,18 +106,21 @@ pub fn sign_in(email: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Tok
          &code_challenge={challenge}&code_challenge_method=S256&state={state}&login_hint={}&prompt=select_account",
         encode(&client_id()),
         encode(&redirect),
-        encode(SCOPES),
+        encode(SIGN_IN_SCOPES),
         encode(email.trim()),
     );
     open(&url).context("Your browser couldn't be opened for the sign-in")?;
 
     let code = wait_for_code(&listener, &state)?;
-    post_token(&[
-        ("grant_type", "authorization_code"),
-        ("code", &code),
-        ("redirect_uri", &redirect),
-        ("code_verifier", &verifier),
-    ])
+    post_token(
+        SIGN_IN_SCOPES,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", &redirect),
+            ("code_verifier", &verifier),
+        ],
+    )
 }
 
 fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
@@ -183,9 +192,9 @@ fn respond(stream: &mut impl Write, title: &str, text: &str) -> std::io::Result<
     )
 }
 
-fn post_token(fields: &[(&str, &str)]) -> Result<Tokens> {
+fn post_token(scopes: &str, fields: &[(&str, &str)]) -> Result<Tokens> {
     let client_id = client_id();
-    let mut form: Vec<(&str, &str)> = vec![("client_id", &client_id), ("scope", SCOPES)];
+    let mut form: Vec<(&str, &str)> = vec![("client_id", &client_id), ("scope", scopes)];
     form.extend_from_slice(fields);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -210,7 +219,37 @@ fn post_token(fields: &[(&str, &str)]) -> Result<Tokens> {
         access: field("access_token")?,
         refresh: field("refresh_token")?,
         expires: Instant::now() + Duration::from_secs(json["expires_in"].as_u64().unwrap_or(3600)),
+        signed_in_as: json["id_token"].as_str().and_then(address_in),
     })
+}
+
+/// The address an ID token names. It came straight from Microsoft over TLS and is only shown to the user,
+/// so its signature isn't checked.
+fn address_in(id_token: &str) -> Option<String> {
+    let payload = id_token.split('.').nth(1)?;
+    let claims: serde_json::Value =
+        serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
+    ["email", "preferred_username"]
+        .iter()
+        .find_map(|name| claims[name].as_str().filter(|value| value.contains('@')).map(str::to_owned))
+}
+
+/// Explains a refused IMAP or SMTP sign-in after a Microsoft sign-in that worked.
+pub fn explain_refusal(email: &str, signed_in_as: Option<&str>, error: anyhow::Error) -> anyhow::Error {
+    if let Some(other) = signed_in_as.filter(|other| !other.eq_ignore_ascii_case(email.trim())) {
+        return anyhow!(
+            "The browser signed in to Microsoft as {other}, not {email}. Sign in again and choose {email}, \
+             or sign out of {other} on Microsoft's page first."
+        );
+    }
+    if format!("{error:#}").contains("authenticated but not connected") {
+        return anyhow!(
+            "Microsoft signed you in, but Outlook wouldn't open the mailbox for {email}. If the account is new or \
+             hasn't been used for mail, sign in at outlook.com once and check that IMAP is allowed in its mail \
+             settings, then try again."
+        );
+    }
+    error
 }
 
 /// The SASL XOAUTH2 initial response, before base64.
@@ -274,6 +313,24 @@ mod tests {
     #[test]
     fn xoauth2_is_the_sasl_shape() {
         assert_eq!(xoauth2("joe@outlook.com", "abc"), "user=joe@outlook.com\x01auth=Bearer abc\x01\x01");
+    }
+
+    #[test]
+    fn reads_the_address_from_an_id_token() {
+        let encode = |json: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json);
+        let token =
+            format!("{}.{}.sig", encode(r#"{"alg":"RS256"}"#), encode(r#"{"preferred_username":"a@outlook.com"}"#));
+        assert_eq!(address_in(&token).as_deref(), Some("a@outlook.com"));
+        assert_eq!(address_in("not a token"), None);
+    }
+
+    #[test]
+    fn names_the_other_account_when_the_browser_signed_in_to_one() {
+        let refused = || anyhow!("Sign-in failed: User is authenticated but not connected.");
+        let other = explain_refusal("b@outlook.com", Some("a@outlook.com"), refused()).to_string();
+        assert!(other.contains("as a@outlook.com, not b@outlook.com"));
+        let same = explain_refusal("B@outlook.com", Some("b@outlook.com"), refused()).to_string();
+        assert!(same.contains("wouldn't open the mailbox"));
     }
 
     #[test]

@@ -151,9 +151,18 @@ async fn greeting(client: &mut Client<Stream>) -> Result<()> {
 
 fn sign_in_reason(err: &async_imap::error::Error) -> String {
     match err {
-        async_imap::error::Error::No(text) | async_imap::error::Error::Bad(text) => text.trim().to_owned(),
+        async_imap::error::Error::No(text) | async_imap::error::Error::Bad(text) => server_text(text),
         other => other.to_string(),
     }
+}
+
+/// The server's own words from async-imap's `code: …, info: Some("…")`, or the whole text when it isn't that.
+fn server_text(text: &str) -> String {
+    let quoted = text
+        .split_once("info: Some(\"")
+        .and_then(|(_, rest)| rest.rsplit_once("\")"))
+        .map(|(info, _)| info.replace("\\\"", "\""));
+    quoted.unwrap_or_else(|| text.trim().to_owned())
 }
 
 /// Whether an error means the connection is gone, rather than one command being refused.
@@ -164,4 +173,18 @@ pub fn is_connection_error(err: &anyhow::Error) -> bool {
             Some(async_imap::error::Error::Io(_) | async_imap::error::Error::ConnectionLost)
         ) || cause.downcast_ref::<std::io::Error>().is_some()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::server_text;
+
+    #[test]
+    fn keeps_only_the_servers_words() {
+        assert_eq!(
+            server_text(r#"code: None, info: Some("User is authenticated but not connected.")"#),
+            "User is authenticated but not connected."
+        );
+        assert_eq!(server_text(" AUTHENTICATE failed. "), "AUTHENTICATE failed.");
+    }
 }

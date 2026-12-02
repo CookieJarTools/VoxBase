@@ -914,7 +914,8 @@ fn save_account(ctx: &Ctx, state: &State, args: SaveAccountArgs) -> Result<Value
                 progress(ctx, "account", "Finish signing in in your browser…");
                 let tokens = oauth::sign_in(&account.email, open_with_desktop)?;
                 progress(ctx, "account", "Checking the mail servers…");
-                mail::check_account(&account, &Secret::Bearer(tokens.access.clone()))?;
+                mail::check_account(&account, &Secret::Bearer(tokens.access.clone()))
+                    .map_err(|error| oauth::explain_refusal(&account.email, tokens.signed_in_as.as_deref(), error))?;
                 oauth::remember(&account.id, &tokens);
                 new_secret = Some(tokens.refresh);
             }
