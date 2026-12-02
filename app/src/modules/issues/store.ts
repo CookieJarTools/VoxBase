@@ -61,6 +61,8 @@ export interface PickerRequest {
   onPick(id: number | string | null, selected: boolean): void
   /** Offers "Create …" for text that matches nothing. */
   onCreate?(text: string): void
+  /** What that offer says in place of "Create …", or null when the text can't be used. */
+  createLabel?(text: string): string | null
 }
 
 /** What the new-issue dialog holds. It outlives the dialog, so closing by accident loses nothing. */

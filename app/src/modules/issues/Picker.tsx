@@ -31,7 +31,8 @@ function PickerPanel({ request }: { request: PickerRequest }) {
   }, [request.options, query])
 
   const name = query.trim()
-  const canCreate = !!request.onCreate && !!name && !request.options.some((option) => option.label.toLowerCase() === name.toLowerCase())
+  const createLabel = request.createLabel ? request.createLabel(name) : `Create “${name}”`
+  const canCreate = !!request.onCreate && !!name && createLabel !== null && !request.options.some((option) => option.label.toLowerCase() === name.toLowerCase())
   const count = matches.length + (canCreate ? 1 : 0)
 
   // Keep the panel on screen: flip above or shift left when it would run off the edge.
@@ -115,7 +116,7 @@ function PickerPanel({ request }: { request: PickerRequest }) {
           {canCreate && (
             <button className={`menu-item picker-item ${at === matches.length ? 'on' : ''}`} onMouseMove={() => setAt(matches.length)} onClick={create}>
               <Icon name="plus" size={14} />
-              <span className="picker-label">Create “{name}”</span>
+              <span className="picker-label">{createLabel}</span>
             </button>
           )}
           {count === 0 && <div className="picker-empty">Nothing matches</div>}
@@ -202,6 +203,31 @@ export function pickPriority(from: Anchor, current: number, onPick: (priority: n
     options: PRIORITIES.map((priority) => ({ id: priority.id, label: priority.label, icon: <PriorityIcon priority={priority.id} /> })),
     selected: [current],
     onPick: (id) => onPick(id as number)
+  })
+}
+
+/** The estimates offered: the usual planning sequence. Any other whole number can be typed. */
+const POINTS = [1, 2, 3, 5, 8, 13, 21]
+
+export const pointsLabel = (points: number) => `${points} ${points === 1 ? 'point' : 'points'}`
+
+export function pickEstimate(from: Anchor, current: number | null, onPick: (estimate: number | null) => void) {
+  const typed = (text: string) => (/^\d{1,4}$/.test(text) ? Number(text) : null)
+  const offered = current === null || POINTS.includes(current) ? POINTS : [...POINTS, current].sort((a, b) => a - b)
+  useIssues.getState().setPicker({
+    ...anchor(from),
+    placeholder: 'Set estimate, or type a number',
+    options: [{ id: null, label: 'No estimate' }, ...offered.map((points) => ({ id: points, label: pointsLabel(points) }))],
+    selected: [current],
+    onPick: (id) => onPick(id as number | null),
+    onCreate: (text) => {
+      const points = typed(text)
+      if (points !== null) onPick(points)
+    },
+    createLabel: (text) => {
+      const points = typed(text)
+      return points === null || offered.includes(points) ? null : `Set to ${pointsLabel(points)}`
+    }
   })
 }
 

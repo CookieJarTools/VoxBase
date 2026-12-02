@@ -5,7 +5,7 @@ import type { RepeatUnit, Template } from './api'
 import { GrowingText } from './Detail'
 import { Dialog } from './Dialogs'
 import { PriorityIcon, priorityLabel, shortDate, StatusIcon, statusesOf, statusProgress, today } from './meta'
-import { pickLabels, pickPriority, pickProject, pickStatus } from './Picker'
+import { pickEstimate, pickLabels, pickPriority, pickProject, pickStatus, pointsLabel } from './Picker'
 import { useIssues } from './store'
 
 interface Form {
@@ -226,10 +226,10 @@ function Editor({ form, setForm }: { form: Form; setForm(form: Form | null): voi
                   .join(', ')
               : 'Labels'}
           </button>
-          <label className="chip-btn composer-estimate">
+          <button type="button" className="chip-btn" onClick={(event) => pickEstimate(event, form.estimate, (estimate) => change({ estimate }))}>
             <Icon name="hash" size={13} />
-            <input type="number" min={0} aria-label="Estimate in points" placeholder="Estimate" value={form.estimate ?? ''} onChange={(event) => change({ estimate: event.target.value === '' ? null : Math.max(0, Math.round(Number(event.target.value))) })} />
-          </label>
+            {form.estimate !== null ? pointsLabel(form.estimate) : 'Estimate'}
+          </button>
         </div>
         <button type="button" className="switch-row" role="switch" aria-checked={form.repeats} onClick={() => change({ repeats: !form.repeats })}>
           <span className="text">

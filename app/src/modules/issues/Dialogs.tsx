@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Icon } from '../../shell/Icon'
 import { GrowingText } from './Detail'
 import { addDays, COLOURS, cycleName, PriorityIcon, priorityLabel, shortDate, StatusIcon, statusesOf, statusProgress, today } from './meta'
-import { anchor, pickCycle, pickLabels, pickMilestone, pickPriority, pickProject, pickStatus } from './Picker'
+import { anchor, pickCycle, pickEstimate, pickLabels, pickMilestone, pickPriority, pickProject, pickStatus, pointsLabel } from './Picker'
 import { useIssues } from './store'
 
 export function Dialog({ title, width, onClose, onSubmit, children, foot }: { title: string; width: number; onClose(): void; onSubmit(): void; children: ReactNode; foot: ReactNode }) {
@@ -149,10 +149,10 @@ export function Composer() {
               {milestone ? milestone.name : 'Milestone'}
             </button>
           )}
-          <label className="chip-btn composer-estimate">
+          <button type="button" className="chip-btn" onClick={(event) => pickEstimate(event, draft.estimate, (estimate) => store.setDraft({ estimate }))}>
             <Icon name="hash" size={13} />
-            <input type="number" min={0} aria-label="Estimate in points" placeholder="Estimate" value={draft.estimate ?? ''} onChange={(event) => store.setDraft({ estimate: event.target.value === '' ? null : Math.max(0, Math.round(Number(event.target.value))) })} />
-          </label>
+            {draft.estimate !== null ? pointsLabel(draft.estimate) : 'Estimate'}
+          </button>
           <label className="chip-btn">
             <Icon name="calendar" size={13} />
             <span>{draft.due ? shortDate(draft.due) : 'Due date'}</span>

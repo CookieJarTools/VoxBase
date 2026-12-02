@@ -1025,15 +1025,6 @@
 
 /* ---------- Composer and templates ---------- */
 
-.composer-estimate input {
-  width: 64px;
-  color: var(--text);
-}
-
-.composer-estimate input::placeholder {
-  color: var(--text-dim);
-}
-
 .template-list {
   display: flex;
   flex-direction: column;

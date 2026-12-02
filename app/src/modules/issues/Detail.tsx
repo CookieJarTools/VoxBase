@@ -12,7 +12,7 @@ import { isBlocked } from './conditions'
 import { archiveIssues, deleteIssue, issueMenu, RELATE, relateIssue } from './List'
 import { IssueStatus, LabelChips, useStatusName } from './marks'
 import { cycleName, isOpen, PriorityIcon, priorityLabel, shortDate, statusName } from './meta'
-import { edit } from './Picker'
+import { edit, pickEstimate, pointsLabel } from './Picker'
 import { useIssues } from './store'
 
 /** A textarea that is as tall as its text. */
@@ -332,15 +332,10 @@ export function Properties({ issue }: { issue: Issue }) {
         <input className="prop-input" type="date" aria-label="Due date" value={issue.due ?? ''} onChange={(event) => void store.patch(issue.id, { due: event.target.value || null })} />
       </Property>
       <Property label="Estimate">
-        <input
-          className="prop-input"
-          type="number"
-          min={0}
-          aria-label="Estimate in points"
-          placeholder="Points"
-          value={issue.estimate ?? ''}
-          onChange={(event) => void store.patch(issue.id, { estimate: event.target.value === '' ? null : Math.max(0, Math.round(Number(event.target.value))) })}
-        />
+        <button className="prop-btn" onClick={(event) => pickEstimate(event, issue.estimate, (estimate) => void store.patch(issue.id, { estimate }))}>
+          <Icon name="hash" size={14} />
+          {issue.estimate !== null ? pointsLabel(issue.estimate) : <span className="prop-empty">No estimate</span>}
+        </button>
       </Property>
     </>
   )
