@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Issue, Kind, StatusDef } from './api'
 import { group, progress, readDisplay } from './display'
-import { describe as words, isBlocked, passes, prune, readConditions, type Context } from './filters'
+import { describe as words, isBlocked, passes, prune, readConditions, type Context } from './conditions'
 
 const KINDS: [string, string, Kind][] = [
   ['backlog', 'Backlog', 'backlog'],

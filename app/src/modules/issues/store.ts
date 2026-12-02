@@ -24,7 +24,7 @@ import {
   type Upkeep
 } from './api'
 import { DEFAULT_DISPLAY, group, readDisplay, type Display, type Group } from './display'
-import { passes, prune, readConditions, type Condition, type Context, type Field } from './filters'
+import { passes, prune, readConditions, type Condition, type Context, type Field } from './conditions'
 import { isOpen, statusesOf, today } from './meta'
 
 /** A place that lists issues on its own terms. */

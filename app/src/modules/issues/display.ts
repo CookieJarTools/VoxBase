@@ -1,5 +1,5 @@
 import type { Issue, IssuePatch, Kind } from './api'
-import type { Context } from './filters'
+import type { Context } from './conditions'
 import { cycleName, kindRank, PRIORITIES, statusesOf } from './meta'
 
 export type GroupBy = 'status' | 'priority' | 'project' | 'cycle' | 'label' | 'milestone' | 'parent' | 'none'
