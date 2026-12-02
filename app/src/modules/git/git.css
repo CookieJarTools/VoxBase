@@ -2432,23 +2432,28 @@ button.git-blame-gutter:hover .git-blame-hash {
   flex: none;
 }
 
+/* No scrollbar: WebKitGTK draws it over the tab names. The wheel moves along the strip, the open tab is kept
+   in view, and an edge fades where more tabs are hidden past it. */
 .git-bar > .git-tabs {
   flex: 0 1 auto;
-  /* Thin scrollbar under the tabs, shown only while they overflow. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  scrollbar-width: none;
   overscroll-behavior-x: contain;
   scroll-behavior: smooth;
+  --fade-left: 0px;
+  --fade-right: 0px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
 }
 
 .git-tabs::-webkit-scrollbar {
-  height: 4px;
+  display: none;
 }
 
-.git-tabs::-webkit-scrollbar-thumb {
-  border: 0;
-  border-radius: 2px;
-  background: var(--line-strong);
+.git-bar > .git-tabs.more-left {
+  --fade-left: 24px;
+}
+
+.git-bar > .git-tabs.more-right {
+  --fade-right: 24px;
 }
 
 .git-bar > .bar-spacer {

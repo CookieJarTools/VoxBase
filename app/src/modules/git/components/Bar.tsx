@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { Icon } from '../../../shell/Icon'
 import { actionsFor } from '../../../shell/links'
@@ -70,6 +70,24 @@ export function Bar() {
     tabs.current?.querySelector('.git-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [shownPath, git.openRepos.length])
 
+  // Which ends of the strip have tabs hidden past them, for the fades that stand in for a scrollbar.
+  const [more, setMore] = useState({ left: false, right: false })
+  const measure = useCallback(() => {
+    const strip = tabs.current
+    if (!strip) return
+    const left = strip.scrollLeft > 1
+    const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1
+    setMore((was) => (was.left === left && was.right === right ? was : { left, right }))
+  }, [])
+  useEffect(() => {
+    const strip = tabs.current
+    if (!strip) return
+    measure()
+    const watcher = new ResizeObserver(measure)
+    watcher.observe(strip)
+    return () => watcher.disconnect()
+  }, [measure, git.openRepos.length])
+
   return (
     <header className="bar git-bar">
       <button className="btn btn-sm btn-ghost git-workspace" onClick={(event) => menuAt(event, workspaceMenu())} title="Workspaces: named groups of repository tabs">
@@ -79,8 +97,9 @@ export function Bar() {
       </button>
       <div
         ref={tabs}
-        className="git-tabs"
+        className={`git-tabs ${more.left ? 'more-left' : ''} ${more.right ? 'more-right' : ''}`}
         role="tablist"
+        onScroll={measure}
         // A mouse wheel turns up and down; here that moves along the tabs.
         onWheel={(event) => {
           if (event.deltaY !== 0 && event.deltaX === 0) event.currentTarget.scrollLeft += event.deltaY
