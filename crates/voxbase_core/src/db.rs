@@ -17,6 +17,7 @@ const MIGRATIONS: &[&str] = &[
     crate::links::SCHEMA,
     crate::issues::SCHEMA_2,
     crate::notes::SCHEMA_2,
+    crate::notes::SCHEMA_3,
 ];
 
 impl Db {
@@ -35,6 +36,8 @@ impl Db {
     fn prepare(mut connection: Connection) -> Result<Self> {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
+        // Freed space is zeroed, so the text of a note that has since been locked doesn't linger in the file.
+        connection.pragma_update(None, "secure_delete", true)?;
         let done: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         for (index, migration) in MIGRATIONS.iter().enumerate().skip(done as usize) {
             let transaction = connection.transaction()?;

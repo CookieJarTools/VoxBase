@@ -5,7 +5,7 @@
 //! mail) goes back as an event through [`Ctx::emit`].
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use voxbase_core::Db;
+use voxbase_core::notes::Key;
 
 type Sink = Box<dyn Fn(&str, &Value) + Send + Sync>;
 
@@ -22,8 +23,8 @@ pub struct Ctx {
     pub db: Db,
     /// VoxBase's own folder; a module keeps its files in a folder of its own inside it.
     pub home: PathBuf,
-    /// Whether the locked notes are open. They start closed each time VoxBase starts.
-    pub notes_open: AtomicBool,
+    /// The locked notes' key while they are open. They start closed each time VoxBase starts.
+    notes_key: Mutex<Option<Key>>,
     /// The window's handle where the system needs one to show a prompt over; 0 for none.
     window: AtomicIsize,
     sinks: Mutex<Vec<Sink>>,
@@ -36,6 +37,19 @@ impl Ctx {
         for sink in self.sinks.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
             sink(event, &payload);
         }
+    }
+
+    pub fn notes_key(&self) -> Option<Key> {
+        *self.notes_key.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Opens the locked notes with their key, or closes them again with `None`.
+    pub fn set_notes_key(&self, key: Option<Key>) {
+        let mut held = self.notes_key.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(old) = held.as_mut() {
+            old.fill(0);
+        }
+        *held = key;
     }
 
     pub fn window(&self) -> Option<isize> {
@@ -64,7 +78,7 @@ impl Backend {
     pub fn new() -> Result<Self> {
         let home = voxbase_core::paths::home()?;
         let db = Db::open(&home.join("voxbase.db"))?;
-        let ctx = Arc::new(Ctx { db, home, notes_open: AtomicBool::new(false), window: AtomicIsize::new(0), sinks: Mutex::new(Vec::new()) });
+        let ctx = Arc::new(Ctx { db, home, notes_key: Mutex::new(None), window: AtomicIsize::new(0), sinks: Mutex::new(Vec::new()) });
         Ok(Self {
             launcher: crate::launcher::State::new(&ctx)?,
             git: crate::git::State::new(&ctx)?,

@@ -1,13 +1,14 @@
 //! The notes' commands; the work is in `voxbase_core::notes`.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use voxbase_auth::Method;
-use voxbase_core::notes::NotePatch;
+use voxbase_auth::vault;
+use voxbase_core::Db;
+use voxbase_core::notes::{Key, NotePatch};
 
 use crate::backend::{Ctx, args, done, reply, unknown};
 
@@ -59,15 +60,41 @@ struct Unlock {
     password: Option<String>,
 }
 
+/// What the locked notes' key is filed under in the system keyring.
+const KEY_NAME: &str = "notes-key";
+
+/// The key the locked notes are encrypted with, made the first time one is needed. A key is only ever
+/// made while nothing is encrypted yet: a missing key is never papered over with a new one that can't
+/// open what the old one locked.
+fn notes_key(db: &Db) -> Result<Key> {
+    match vault::load(KEY_NAME)? {
+        Some(key) => {
+            ensure!(
+                db.notes_key_fits(&key)?,
+                "Your locked notes were encrypted with a different key from the one in the system keyring, so they can't be opened on this computer."
+            );
+            Ok(key)
+        }
+        None => {
+            ensure!(
+                !db.has_sealed_notes()?,
+                "The key for your locked notes is missing from the system keyring, so they can't be opened. Restoring the keyring brings them back."
+            );
+            vault::create(KEY_NAME)
+        }
+    }
+}
+
 pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
     let db = &ctx.db;
-    // Whether the locked notes are open. The core leaves their text out of every answer until they are.
-    let open = ctx.notes_open.load(Ordering::Relaxed);
+    // The locked notes' key while they are open. The core leaves their text out of every answer without it.
+    let key = ctx.notes_key();
+    let key = key.as_ref();
     match command {
-        "library" => reply(db.notes_library(open)?),
-        "get" => reply(db.note(args::<Id>(value)?.id, open)?),
-        "byTitle" => reply(db.note_by_title(&args::<Title>(value)?.title, open)?),
-        "lockState" => reply(json!({ "open": open, "method": voxbase_auth::method().map(Method::as_str) })),
+        "library" => reply(db.notes_library(key)?),
+        "get" => reply(db.note(args::<Id>(value)?.id, key)?),
+        "byTitle" => reply(db.note_by_title(&args::<Title>(value)?.title, key)?),
+        "lockState" => reply(json!({ "open": key.is_some(), "method": voxbase_auth::method().map(Method::as_str) })),
         // Asks the system whether the person here is the one signed in, and opens the locked notes if so.
         "unlock" => {
             let passed = match voxbase_auth::method() {
@@ -76,12 +103,15 @@ pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
                 None => bail!("VoxBase can't check the system password on this system, so notes can't be locked here"),
             };
             if passed {
-                ctx.notes_open.store(true, Ordering::Relaxed);
+                let key = notes_key(db)?;
+                // Notes locked before locked notes were encrypted are encrypted now.
+                db.seal_locked_notes(&key)?;
+                ctx.set_notes_key(Some(key));
             }
             reply(passed)
         }
         "lock" => {
-            ctx.notes_open.store(false, Ordering::Relaxed);
+            ctx.set_notes_key(None);
             done()
         }
         "create" => {
@@ -90,11 +120,11 @@ pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
         }
         "update" => {
             let change: Change = args(value)?;
-            reply(db.update_note(change.id, change.patch, open)?)
+            reply(db.update_note(change.id, change.patch, key)?)
         }
         "delete" => {
             let id = args::<Id>(value)?.id;
-            db.delete_note(id, open)?;
+            db.delete_note(id, key.is_some())?;
             db.forget_links(&format!("note:{id}"))?;
             done()
         }
@@ -107,8 +137,8 @@ pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
             db.delete_note_folder(&args::<Path>(value)?.path)?;
             done()
         }
-        "search" => reply(db.search_notes(&args::<Query>(value)?.query, open)?),
-        "mentioning" => reply(db.notes_mentioning(&args::<Query>(value)?.query, open)?),
+        "search" => reply(db.search_notes(&args::<Query>(value)?.query, key)?),
+        "mentioning" => reply(db.notes_mentioning(&args::<Query>(value)?.query, key)?),
         _ => unknown("notes", command),
     }
 }

@@ -7,6 +7,8 @@
 
 use anyhow::Result;
 
+pub mod vault;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]

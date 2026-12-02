@@ -78,14 +78,14 @@ function Sealed({ note, locking = false }: { note: NoteMeta; locking?: boolean }
       <h2>{locking ? `Lock ${note.title}` : `${note.title} is locked`}</h2>
       {method === 'password' && (
         <>
-          <p>{locking ? 'Enter the password you sign in to this computer with. The note will need it to open from now on.' : 'Enter the password you sign in to this computer with. It opens every locked note until you lock them again.'}</p>
+          <p>{locking ? 'Enter the password you sign in to this computer with. The note is encrypted and will need it to open from now on.' : 'Enter the password you sign in to this computer with. It opens every locked note until you lock them again.'}</p>
           <label className="field">
             <span className="label">Password</span>
             <input ref={field} className="input" type="password" autoFocus autoComplete="off" value={password} disabled={busy} aria-invalid={problem !== null} aria-describedby="note-sealed-problem" onChange={(event) => setPassword(event.target.value)} />
           </label>
         </>
       )}
-      {method === 'prompt' && <p>{locking ? "Your computer will ask you to confirm it's you. The note will need that to open from now on." : "Your computer will ask you to confirm it's you. That opens every locked note until you lock them again."}</p>}
+      {method === 'prompt' && <p>{locking ? "Your computer will ask you to confirm it's you. The note is encrypted and will need that to open from now on." : "Your computer will ask you to confirm it's you. That opens every locked note until you lock them again."}</p>}
       {method === null && <p>VoxBase can't check the system password on this computer, so this note stays closed here.</p>}
       {problem && (
         <p id="note-sealed-problem" className="note-sealed-problem" role="alert">
