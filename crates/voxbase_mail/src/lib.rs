@@ -13,8 +13,3 @@ pub mod preview;
 pub mod store;
 
 pub use rusqlite;
-
-/// Opens a file, folder or web address in whatever the system uses for it.
-pub fn open_in_system(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
-    open::that_detached(target)
-}

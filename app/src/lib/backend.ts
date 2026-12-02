@@ -31,6 +31,13 @@ export async function call<T = void>(command: string, args?: object): Promise<T>
   return reply.ok as T
 }
 
+/** Opens a web link in the system browser. Goes through the back end, which starts the browser with the
+ * user's own environment; started with an AppImage's, some browsers don't open. */
+export async function openUrl(url: string): Promise<void> {
+  if (inTauri) await call('editor.openExternal', { url })
+  else window.open(url, '_blank', 'noreferrer')
+}
+
 export function messageOf(error: unknown): string {
   if (error instanceof Error) return error.message
   if (typeof error === 'string') return error

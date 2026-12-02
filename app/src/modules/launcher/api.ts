@@ -1,8 +1,8 @@
 // The Voxear module's commands, typed. Long ones report through events carrying an id chosen here.
 
 import { open } from '@tauri-apps/plugin-dialog'
-import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import { call, inTauri, listen } from '../../lib/backend'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { call, inTauri, listen, openUrl } from '../../lib/backend'
 import { prompt, toast } from '../../shell/store'
 
 export type ReleaseChannel = 'stable' | 'beta' | 'nightly'
@@ -283,10 +283,8 @@ export const api = {
     if (inTauri) await revealItemInDir(path)
     else toast('info', path)
   },
-  openUrl: async (url: string) => {
-    if (inTauri) await openUrl(url)
-    else window.open(url, '_blank', 'noopener')
-  }
+  openUrl
+
 }
 
 async function typed(title: string, label: string, value?: string): Promise<string | null> {

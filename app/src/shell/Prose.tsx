@@ -1,5 +1,5 @@
 import { useMemo, type MouseEvent } from 'react'
-import { inTauri } from '../lib/backend'
+import { openUrl } from '../lib/backend'
 import { renderMarkdown } from '../lib/markdown'
 import { issueKeyPattern, openRef, useMentions } from './links'
 
@@ -21,8 +21,7 @@ export function Prose({ source, onNote, className = '' }: { source: string; onNo
     if (ref !== null) return void openRef(ref)
     const href = link.getAttribute('href')
     if (!href || !/^(https?:|mailto:)/i.test(href)) return
-    if (inTauri) void import('@tauri-apps/plugin-opener').then((opener) => opener.openUrl(href))
-    else window.open(href, '_blank', 'noreferrer')
+    void openUrl(href)
   }
   // The HTML comes from markdown-it with raw HTML switched off, so it holds no markup the note's author wrote.
   return <div className={`prose ${className}`} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />

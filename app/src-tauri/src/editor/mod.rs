@@ -14,6 +14,8 @@ mod system;
 mod walk;
 mod whisk;
 
+pub use system::open_with_desktop;
+
 /// What a second launch was asked to open (`voxbase <folder> <file>:<line>:<col>`), for the single-instance
 /// handler in lib.rs to send to the window as an `editor-open-args` event.
 pub fn open_args(argv: Vec<String>, cwd: &str) -> system::OpenArgs {

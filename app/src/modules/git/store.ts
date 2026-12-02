@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { call, inTauri, listen, messageOf } from '../../lib/backend'
+import { call, inTauri, listen, messageOf, openUrl } from '../../lib/backend'
 import { confirm, prompt, toast, useShell } from '../../shell/store'
 import * as branchops from './git/branchops'
 import { cloneRepo } from './git/clone'
@@ -613,8 +613,7 @@ export const useGit = create<State>((set, get) => {
     },
 
     openExternal: (url) => {
-      if (!inTauri) return void window.open(url, '_blank', 'noopener')
-      void import('@tauri-apps/plugin-opener').then(({ openUrl }) => openUrl(url)).catch(fail)
+      void openUrl(url).catch(fail)
     },
 
     readClipboard: async () => {

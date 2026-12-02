@@ -21,6 +21,7 @@ use voxbase_mail::store::{self, Category, Filter, Op, Outgoing, Role, View};
 use voxbase_mail::{html, preview};
 
 use crate::backend::{Ctx, args, done, reply, unknown};
+use crate::editor::open_with_desktop;
 
 /// How many older messages "Download more" fetches for each folder.
 const OLDER_BATCH: i64 = 500;
@@ -793,7 +794,7 @@ fn open_attachment(state: &State, args: PartArgs) -> Result<Value> {
     let path = dir.join(sanitize(&name));
     std::fs::create_dir_all(&dir)?;
     std::fs::write(&path, bytes)?;
-    voxbase_mail::open_in_system(&path).with_context(|| format!("{name} couldn't be opened"))?;
+    open_with_desktop(&path.to_string_lossy()).with_context(|| format!("{name} couldn't be opened"))?;
     done()
 }
 
@@ -818,7 +819,7 @@ fn open_in_browser(state: &State, id: i64) -> Result<Value> {
     let page = parse::body(&raw).html.context("That message has no HTML version.")?;
     let path = state.paths.temp_dir().join(format!("message-{id}.html"));
     paths::write_atomic(&path, page.as_bytes())?;
-    voxbase_mail::open_in_system(&path).context("the browser couldn't be opened")?;
+    open_with_desktop(&path.to_string_lossy()).context("the browser couldn't be opened")?;
     done()
 }
 
@@ -911,7 +912,7 @@ fn save_account(ctx: &Ctx, state: &State, args: SaveAccountArgs) -> Result<Value
             let was_microsoft = existing.as_ref().is_some_and(|existing| existing.auth == Auth::Microsoft);
             if args.sign_in_again || !same_sign_in || !was_microsoft || saved.is_none() {
                 progress(ctx, "account", "Finish signing in in your browser…");
-                let tokens = oauth::sign_in(&account.email)?;
+                let tokens = oauth::sign_in(&account.email, open_with_desktop)?;
                 progress(ctx, "account", "Checking the mail servers…");
                 mail::check_account(&account, &Secret::Bearer(tokens.access.clone()))?;
                 oauth::remember(&account.id, &tokens);

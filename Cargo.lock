@@ -5951,7 +5951,6 @@ dependencies = [
  "log",
  "mail-parser",
  "notify-rust",
- "open",
  "ring",
  "rusqlite",
  "serde",

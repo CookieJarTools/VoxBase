@@ -85,8 +85,8 @@ pub fn forget(account_id: &str) {
     }
 }
 
-/// Opens the browser at Microsoft's sign-in page and waits for it to come back. Blocks.
-pub fn sign_in(email: &str) -> Result<Tokens> {
+/// Opens the browser at Microsoft's sign-in page, with `open`, and waits for it to come back. Blocks.
+pub fn sign_in(email: &str, open: impl FnOnce(&str) -> Result<()>) -> Result<Tokens> {
     if !available() {
         bail!("This build of VoxBase has no Microsoft app ID, so it can't sign in to Outlook.");
     }
@@ -103,7 +103,7 @@ pub fn sign_in(email: &str) -> Result<Tokens> {
         encode(SCOPES),
         encode(email.trim()),
     );
-    open::that_detached(&url).context("opening the browser")?;
+    open(&url).context("Your browser couldn't be opened for the sign-in")?;
 
     let code = wait_for_code(&listener, &state)?;
     post_token(&[

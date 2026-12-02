@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { call, inTauri, listen, messageOf } from '../../lib/backend'
+import { call, listen, messageOf, openUrl } from '../../lib/backend'
 import { fail, toast, useShell } from '../../shell/store'
 import type { Account, Category, Draft, Filter, Folder, Nav, Opened, Outgoing, Preview, SavedDraft, Settings, Snapshot, Status, Summary } from './types'
 
@@ -173,8 +173,7 @@ export function openLink(url: string) {
     return
   }
   if (!/^https?:\/\//i.test(url)) return
-  if (inTauri) void import('@tauri-apps/plugin-opener').then((opener) => opener.openUrl(url)).catch(fail)
-  else window.open(url, '_blank', 'noreferrer')
+  void openUrl(url).catch(fail)
 }
 
 let composerKey = 0
