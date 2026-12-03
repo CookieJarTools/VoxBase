@@ -34,7 +34,7 @@ tiny_http = "0.12"
 # The Voxear Launcher's own core crate, at a pinned commit, so a clone builds with nothing beside it. To take
 # launcher fixes into a release, move `rev` on. To build against a checkout next to this repository instead,
 # copy `.cargo/config.toml.example` to `.cargo/config.toml`.
-voxear_launcher = { git = "https://github.com/CookieJarTools/VoxearLauncher", rev = "783f07f915b3b0739a4dec246737e73933c52eb5" }
+voxear_launcher = { git = "https://github.com/CookieJarTools/VoxearLauncher", rev = "661df0357fbfad757637227107d627c968cf5169" }
 
 # --- git ---
 
