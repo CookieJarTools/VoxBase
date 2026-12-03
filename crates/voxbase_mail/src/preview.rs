@@ -45,10 +45,24 @@ fn extension(name: &str) -> String {
     name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default()
 }
 
-/// A command that never flashes a console window on Windows.
+/// Changes to the environment of the tools previews run: set once by the app, which knows when it runs
+/// inside an AppImage whose bundled libraries the system's tools mustn't load.
+static TOOL_ENV: std::sync::OnceLock<Vec<(String, Option<String>)>> = std::sync::OnceLock::new();
+
+/// Sets what [`TOOL_ENV`] holds: each variable's value, or `None` to remove it. Only the first call counts.
+pub fn set_tool_env(changes: Vec<(String, Option<String>)>) {
+    let _ = TOOL_ENV.set(changes);
+}
+
+/// A command that never flashes a console window on Windows, with the environment from [`set_tool_env`].
 fn tool(name: &str) -> Command {
-    #[allow(unused_mut)]
     let mut command = Command::new(name);
+    for (key, value) in TOOL_ENV.get().into_iter().flatten() {
+        match value {
+            Some(value) => command.env(key, value),
+            None => command.env_remove(key),
+        };
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

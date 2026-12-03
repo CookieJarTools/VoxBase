@@ -390,6 +390,7 @@ fn title_of(request: &ExecArgs) -> String {
 /// The command, given its arguments one by one: no shell reads them.
 fn command_for(request: &ExecArgs) -> Result<Command> {
     let mut command = Command::new(program_of(request)?);
+    crate::editor::system::user_env(&mut command);
     command.args(&request.args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if !request.cwd.is_empty() {
         command.current_dir(&request.cwd);

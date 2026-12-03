@@ -42,6 +42,8 @@ async fn call(backend: tauri::State<'_, Arc<Backend>>, command: String, args: Op
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Mail previews run the system's PDF tools, which mustn't load the libraries bundled in an AppImage.
+    voxbase_mail::preview::set_tool_env(editor::system::child_env());
     let backend = match Backend::new() {
         Ok(backend) => Arc::new(backend),
         Err(error) => {

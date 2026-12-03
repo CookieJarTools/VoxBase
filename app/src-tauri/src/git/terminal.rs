@@ -117,6 +117,7 @@ pub fn open_terminal(title: &str, script: &str) -> Result<()> {
             bail!("No terminal program was found. Run `{script}` in a terminal yourself.");
         };
         let mut command = Command::new(&bin);
+        crate::editor::system::user_env(&mut command);
         command.args(terminal_argv(&bin, script));
         if spawn_detached(command).is_err() {
             bail!("{} couldn't be started. Run `{script}` in a terminal yourself.", bin.display());

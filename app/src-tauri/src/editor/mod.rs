@@ -10,7 +10,7 @@ mod files;
 mod lsp;
 mod pty;
 mod search;
-mod system;
+pub(crate) mod system;
 mod walk;
 mod whisk;
 
