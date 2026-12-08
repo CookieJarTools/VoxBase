@@ -92,6 +92,20 @@
   font-size: var(--text-lg);
 }
 
+/* A picture from a note, full size. */
+.picture-view {
+  cursor: zoom-out;
+}
+
+.picture-view img {
+  max-width: 92vw;
+  max-height: 88vh;
+  object-fit: contain;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-dialog);
+  animation: pop var(--t-slow) var(--ease-out);
+}
+
 .note-blank {
   color: var(--text-faint);
   font-size: var(--text-lg);

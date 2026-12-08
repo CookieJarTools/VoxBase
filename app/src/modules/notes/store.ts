@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { messageOf } from '../../lib/backend'
 import { fail } from '../../shell/store'
+import { forgetImages } from './images'
 import { api, type Hit, type LockState, type Note, type NoteMeta, type NotePatch } from './api'
 
 interface NotesState {
@@ -27,6 +28,8 @@ interface NotesState {
   collapsed: string[]
   /** Notes visited before this one, for going back. */
   trail: number[]
+  /** The picture open full size. */
+  picture: number | null
 
   load(): Promise<void>
   open(id: number, remember?: boolean): Promise<void>
@@ -57,6 +60,7 @@ interface NotesState {
   setTag(tag: string | null): void
   toggleFolder(path: string): void
   search(query: string): void
+  viewPicture(id: number | null): void
 }
 
 const PREFS_KEY = 'voxbase.notes.prefs'
@@ -129,6 +133,7 @@ export const useNotes = create<NotesState>((set, get) => {
     hits: [],
     collapsed: start.collapsed,
     trail: [],
+    picture: null,
 
     load: async () => {
       try {
@@ -283,10 +288,11 @@ export const useNotes = create<NotesState>((set, get) => {
       await get().flush()
       try {
         await api.lock()
+        forgetImages()
         const library = await api.library()
         const open = get().note
         const closing = open?.locked ? (library.notes.find((note) => note.id === open.id) ?? null) : null
-        set({ ...library, unlocked: false, ...(open?.locked ? { note: null, sealed: closing, dirty: false } : {}) })
+        set({ ...library, unlocked: false, picture: null, ...(open?.locked ? { note: null, sealed: closing, dirty: false } : {}) })
         if (get().query.trim()) get().search(get().query)
       } catch (error) {
         fail(error)
@@ -341,6 +347,8 @@ export const useNotes = create<NotesState>((set, get) => {
       set((state) => ({ collapsed: state.collapsed.includes(path) ? state.collapsed.filter((other) => other !== path) : [...state.collapsed, path] }))
       persist()
     },
+
+    viewPicture: (picture) => set({ picture }),
 
     search: (query) => {
       set({ query })

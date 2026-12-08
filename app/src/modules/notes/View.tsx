@@ -4,13 +4,16 @@ import { call } from '../../lib/backend'
 import { Icon } from '../../shell/Icon'
 import { Linked, RefRow } from '../../shell/Linked'
 import { describeRef, issueKeyPattern, links, openRef, useMentions, type LinkInfo } from '../../shell/links'
-import { Prose } from '../../shell/Prose'
+import { Prose, type Pictures } from '../../shell/Prose'
 import { fail, menuAt } from '../../shell/store'
 import type { Note, NoteMeta } from './api'
 import { Editor } from './Editor'
 import { Graph } from './Graph'
+import { imageUrl, showImages } from './images'
 import { noteMenu } from './Nav'
 import { backlinks, useNotes } from './store'
+
+const pictures: Pictures = { show: showImages, open: (id) => useNotes.getState().viewPicture(id) }
 
 export function View() {
   const loaded = useNotes((s) => s.loaded)
@@ -19,6 +22,7 @@ export function View() {
   const screen = useNotes((s) => s.screen)
   const count = useNotes((s) => s.notes.length)
   const locking = useNotes((s) => s.locking)
+  const picture = useNotes((s) => s.picture)
 
   useEffect(() => {
     void useNotes.getState().load()
@@ -36,6 +40,7 @@ export function View() {
   return (
     <div className="view notes">
       {screen === 'graph' && count > 0 ? <GraphScreen /> : note ? <Page note={note} /> : sealed ? <Sealed key={sealed.id} note={sealed} /> : <Home />}
+      {picture !== null && <PictureView key={picture} id={picture} />}
       {locking && (
         <div className="overlay" onMouseDown={() => useNotes.getState().lockNote(null)} onKeyDown={(event) => event.key === 'Escape' && useNotes.getState().lockNote(null)}>
           <div className="dialog note-locking" role="dialog" aria-label={`Lock ${locking.title}`} onMouseDown={(event) => event.stopPropagation()}>
@@ -43,6 +48,34 @@ export function View() {
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** A picture from a note, full size over everything else. A click or Escape closes it. */
+function PictureView({ id }: { id: number }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    const close = () => useNotes.getState().viewPicture(null)
+    imageUrl(id).then(
+      (found) => current && setUrl(found),
+      (error) => (close(), fail(error))
+    )
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      close()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      current = false
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [id])
+  return (
+    <div className="overlay picture-view" role="dialog" aria-label="Picture" onMouseDown={() => useNotes.getState().viewPicture(null)}>
+      {url && <img src={url} alt="" />}
     </div>
   )
 }
@@ -280,7 +313,7 @@ function Page({ note }: { note: Note }) {
             {mode === 'edit' ? (
               <Editor key={note.id} noteId={note.id} initial={note.body} />
             ) : note.body.trim() ? (
-              <Prose className="note-prose" source={note.body} onNote={(target) => void store.follow(target)} />
+              <Prose className="note-prose" source={note.body} pictures={pictures} onNote={(target) => void store.follow(target)} />
             ) : (
               <p className="note-blank">
                 This note is empty.{' '}

@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     crate::issues::SCHEMA_2,
     crate::notes::SCHEMA_2,
     crate::notes::SCHEMA_3,
+    crate::note_images::SCHEMA,
 ];
 
 impl Db {

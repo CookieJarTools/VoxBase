@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use voxbase_auth::Method;
@@ -51,6 +53,22 @@ struct Rename {
 #[derive(Deserialize)]
 struct Query {
     query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewImage {
+    note_id: i64,
+    mime: String,
+    /// The picture's bytes, in base64.
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyImages {
+    note_id: i64,
+    ids: Vec<i64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -106,6 +124,8 @@ pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
                 let key = notes_key(db)?;
                 // Notes locked before locked notes were encrypted are encrypted now.
                 db.seal_locked_notes(&key)?;
+                // Their pictures that were taken out while they were last open go now; see `prune_note_images`.
+                db.prune_note_images(Some(&key))?;
                 ctx.set_notes_key(Some(key));
             }
             reply(passed)
@@ -136,6 +156,19 @@ pub fn dispatch(ctx: &Arc<Ctx>, command: &str, value: Value) -> Result<Value> {
         "deleteFolder" => {
             db.delete_note_folder(&args::<Path>(value)?.path)?;
             done()
+        }
+        "addImage" => {
+            let image: NewImage = args(value)?;
+            let data = BASE64.decode(image.data).context("that picture didn't arrive whole")?;
+            reply(db.add_note_image(image.note_id, &image.mime, &data, key)?)
+        }
+        "image" => {
+            let image = db.note_image(args::<Id>(value)?.id, key)?;
+            reply(json!({ "mime": image.mime, "data": BASE64.encode(image.data) }))
+        }
+        "copyImages" => {
+            let copy: CopyImages = args(value)?;
+            reply(db.copy_note_images(copy.note_id, &copy.ids, key)?)
         }
         "search" => reply(db.search_notes(&args::<Query>(value)?.query, key)?),
         "mentioning" => reply(db.notes_mentioning(&args::<Query>(value)?.query, key)?),

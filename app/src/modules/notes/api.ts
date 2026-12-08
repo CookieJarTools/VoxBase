@@ -55,6 +55,11 @@ export const api = {
   /** Opens the locked notes if the system confirms who is there. False for a wrong password or a cancelled prompt. */
   unlock: (password?: string) => call<boolean>('notes.unlock', { password }),
   lock: () => call('notes.lock'),
+  /** Keeps a picture for a note; `data` is its bytes in base64. Returns the id its text shows it by, as `![](image:<id>)`. */
+  addImage: (noteId: number, mime: string, data: string) => call<number>('notes.addImage', { noteId, mime, data }),
+  image: (id: number) => call<{ mime: string; data: string }>('notes.image', { id }),
+  /** Gives a note its own copy of each picture that belongs to another note. Returns `[old id, new id]` pairs. */
+  copyImages: (noteId: number, ids: number[]) => call<[number, number][]>('notes.copyImages', { noteId, ids }),
   search: (query: string) => call<Hit[]>('notes.search', { query }),
   /** The notes whose text mentions `query` as a whole word, such as an issue key. */
   mentioning: (query: string) => call<NoteMeta[]>('notes.mentioning', { query })

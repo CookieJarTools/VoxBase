@@ -3,10 +3,12 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
-import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, keymap, MatchDecorator, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import { issueKeyPattern, openRef, useMentions } from '../../shell/links'
+import { fail } from '../../shell/store'
+import { adoptPictures, IMAGE, imageUrl, keepPictures, pictureFiles } from './images'
 import { useNotes } from './store'
 
 const LINK = /\[\[([^\]\[|#\n]+)(#[^\]\[|\n]*)?(\|[^\]\[\n]*)?\]\]/g
@@ -53,6 +55,99 @@ function issueMarks() {
   )
 }
 
+/** A picture kept with the note, shown in place of its `![](image:12)`. A click opens it full size. */
+class Picture extends WidgetType {
+  constructor(readonly id: number) {
+    super()
+  }
+  eq(other: Picture) {
+    return other.id === this.id
+  }
+  toDOM() {
+    const img = document.createElement('img')
+    img.className = 'cm-picture'
+    img.alt = ''
+    img.draggable = false
+    imageUrl(this.id).then(
+      (url) => (img.src = url),
+      () => img.classList.add('cm-picture-missing')
+    )
+    img.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      useNotes.getState().viewPicture(this.id)
+    })
+    return img
+  }
+  ignoreEvent() {
+    return true
+  }
+}
+
+const pictureMarks = new MatchDecorator({ regexp: new RegExp(IMAGE.source, 'g'), decoration: (match) => Decoration.replace({ widget: new Picture(Number(match[1])) }) })
+
+const pictures = ViewPlugin.fromClass(
+  class {
+    marks: DecorationSet
+    constructor(view: EditorView) {
+      this.marks = pictureMarks.createDeco(view)
+    }
+    update(update: ViewUpdate) {
+      this.marks = pictureMarks.updateDeco(update, this.marks)
+    }
+  },
+  {
+    decorations: (plugin) => plugin.marks,
+    // The caret steps over a picture, and Backspace takes it out whole.
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.marks ?? Decoration.none)
+  }
+)
+
+/**
+ * Puts the Markdown for pictures at `at`, space between them and the text either side, so pictures pasted one
+ * after another lie side by side, as a board.
+ */
+function placePictures(view: EditorView, at: number, shown: string) {
+  if (!view.dom.isConnected) return
+  const before = at > 0 ? view.state.sliceDoc(at - 1, at) : '\n'
+  const after = view.state.sliceDoc(at, at + 1)
+  const text = `${/\s/.test(before) ? '' : ' '}${shown}${after && !/\s/.test(after) ? ' ' : ''}`
+  view.dispatch({ changes: { from: at, to: at, insert: text }, selection: { anchor: at + text.length }, scrollIntoView: true, userEvent: 'input.paste' })
+}
+
+/** Pictures pasted or dropped become the note's own; text with another note's pictures gets copies of them. */
+function takePictures(noteId: number) {
+  return EditorView.domEventHandlers({
+    paste: (event, view) => {
+      const files = pictureFiles(event.clipboardData)
+      const text = event.clipboardData?.getData('text/plain') ?? ''
+      if (files.length === 0 && !new RegExp(IMAGE.source).test(text)) return false
+      event.preventDefault()
+      const { from, to } = view.state.selection.main
+      if (files.length === 0) {
+        void adoptPictures(noteId, text)
+          .then((adopted) => view.dom.isConnected && view.dispatch(view.state.replaceSelection(adopted), { userEvent: 'input.paste', scrollIntoView: true }))
+          .catch(fail)
+        return true
+      }
+      view.dispatch({ changes: { from, to } })
+      void keepPictures(noteId, files)
+        .then((shown) => placePictures(view, Math.min(from, view.state.doc.length), shown))
+        .catch(fail)
+      return true
+    },
+    drop: (event, view) => {
+      const files = pictureFiles(event.dataTransfer)
+      if (files.length === 0) return false
+      event.preventDefault()
+      const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head
+      void keepPictures(noteId, files)
+        .then((shown) => placePictures(view, Math.min(at, view.state.doc.length), shown))
+        .catch(fail)
+      return true
+    }
+  })
+}
+
 /** After `[[`, offers the titles of the other notes. */
 function completeLinks(context: CompletionContext) {
   const before = context.matchBefore(/\[\[[^\]\[|#\n]*/)
@@ -80,6 +175,9 @@ const theme = EditorView.theme(
     '.cm-placeholder': { color: 'var(--text-faint)' },
     '.cm-wikilink': { color: 'var(--accent-text)', cursor: 'pointer' },
     '.cm-wikilink-missing': { color: 'var(--text-dim)', textDecoration: 'underline dotted' },
+    '.cm-picture': { display: 'inline-block', height: '132px', maxWidth: '100%', margin: '3px 2px', verticalAlign: 'bottom', objectFit: 'cover', borderRadius: 'var(--r-md)', backgroundColor: 'var(--raised)', cursor: 'zoom-in' },
+    '.cm-picture:not([src])': { width: '132px' },
+    '.cm-picture-missing': { outline: '1px dashed var(--line-strong)', cursor: 'default' },
     '.cm-tooltip': { border: 'none', borderRadius: 'var(--r-lg)', backgroundColor: 'var(--elevated)', boxShadow: 'var(--shadow-pop)', overflow: 'hidden' },
     '.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--font-ui)', fontSize: 'var(--text-md)', padding: '5px', maxHeight: '240px' },
     '.cm-tooltip-autocomplete > ul > li': { padding: '5px 10px', borderRadius: 'var(--r-sm)', color: 'var(--text-dim)' },
@@ -129,8 +227,10 @@ export function Editor({ noteId, initial }: { noteId: number; initial: string })
           autocompletion({ override: [completeLinks], icons: false }),
           wikilinks,
           issueMarks(),
+          pictures,
+          takePictures(noteId),
           EditorView.lineWrapping,
-          placeholder('Write in Markdown. Type [[ to link to another note.'),
+          placeholder('Write in Markdown. Type [[ to link to another note, or paste pictures to collect them here.'),
           theme,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) useNotes.getState().setBody(update.state.doc.toString())

@@ -233,6 +233,48 @@
   margin-top: 0.2em;
 }
 
+/* A picture kept with a note; the page fills in its source. */
+.prose img.picture {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+  cursor: zoom-in;
+}
+
+.prose img.picture:not([src]) {
+  width: 240px;
+  height: 160px;
+}
+
+.prose img.picture.note-image-missing {
+  outline: 1px dashed var(--line-strong);
+  cursor: default;
+}
+
+/* A paragraph of only pictures lies in rows of even height, as on a board. The last row keeps its pictures'
+   own widths rather than stretching them across. */
+.prose p.board {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.prose p.board::after {
+  content: '';
+  flex-grow: 999;
+}
+
+.prose p.board img.picture {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 96px;
+  height: 180px;
+  max-height: none;
+  object-fit: cover;
+}
+
 .prose a {
   color: var(--accent-text);
   text-decoration: none;

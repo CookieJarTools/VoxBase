@@ -5885,6 +5885,7 @@ name = "voxbase"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "open",
  "portable-pty",
  "regex",
@@ -5966,7 +5967,6 @@ dependencies = [
 [[package]]
 name = "voxear_launcher"
 version = "0.2.0"
-source = "git+https://github.com/CookieJarTools/VoxearLauncher?rev=661df0357fbfad757637227107d627c968cf5169#661df0357fbfad757637227107d627c968cf5169"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

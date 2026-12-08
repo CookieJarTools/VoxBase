@@ -78,6 +78,10 @@ impl Backend {
     pub fn new() -> Result<Self> {
         let home = voxbase_core::paths::home()?;
         let db = Db::open(&home.join("voxbase.db"))?;
+        // Pictures taken out of notes are kept until now, so undoing the edit could bring them back.
+        if let Err(error) = db.prune_note_images(None) {
+            eprintln!("notes: couldn't tidy away unused pictures: {error:#}");
+        }
         let ctx = Arc::new(Ctx { db, home, notes_key: Mutex::new(None), window: AtomicIsize::new(0), sinks: Mutex::new(Vec::new()) });
         Ok(Self {
             launcher: crate::launcher::State::new(&ctx)?,

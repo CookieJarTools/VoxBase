@@ -4,6 +4,7 @@
 pub mod db;
 pub mod issues;
 pub mod links;
+pub mod note_images;
 pub mod notes;
 pub mod paths;
 pub mod tracker;

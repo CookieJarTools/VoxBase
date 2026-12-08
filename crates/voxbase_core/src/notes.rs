@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{Db, now};
+use crate::note_images;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE notes (
@@ -74,20 +75,28 @@ const WRONG_KEY: &str =
 
 /// Encrypts a note's text. The note's id is bound in, so one note's text can't be passed off as another's.
 fn seal(key: &Key, id: i64, body: &str) -> Result<Vec<u8>> {
+    seal_bytes(key, &id.to_le_bytes(), body.as_bytes())
+}
+
+fn unseal(key: &Key, id: i64, sealed: &[u8]) -> Result<String> {
+    String::from_utf8(unseal_bytes(key, &id.to_le_bytes(), sealed)?).map_err(|_| anyhow!(WRONG_KEY))
+}
+
+/// Encrypts `bytes`, binding in `bound` so what is sealed for one row can't be passed off as another's.
+pub(crate) fn seal_bytes(key: &Key, bound: &[u8], bytes: &[u8]) -> Result<Vec<u8>> {
     let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
     let text = XChaCha20Poly1305::new(key.into())
-        .encrypt(&nonce, Payload { msg: body.as_bytes(), aad: &id.to_le_bytes() })
+        .encrypt(&nonce, Payload { msg: bytes, aad: bound })
         .map_err(|_| anyhow!("the note couldn't be encrypted"))?;
     Ok([&[SEALED_V1][..], nonce.as_slice(), &text].concat())
 }
 
-fn unseal(key: &Key, id: i64, sealed: &[u8]) -> Result<String> {
+pub(crate) fn unseal_bytes(key: &Key, bound: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
     ensure!(sealed.len() > NONCE_LEN && sealed[0] == SEALED_V1, "this note was locked by a newer VoxBase");
     let (nonce, text) = sealed[1..].split_at(NONCE_LEN);
-    let body = XChaCha20Poly1305::new(key.into())
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: text, aad: &id.to_le_bytes() })
-        .map_err(|_| anyhow!(WRONG_KEY))?;
-    String::from_utf8(body).map_err(|_| anyhow!(WRONG_KEY))
+    XChaCha20Poly1305::new(key.into())
+        .decrypt(XNonce::from_slice(nonce), Payload { msg: text, aad: bound })
+        .map_err(|_| anyhow!(WRONG_KEY))
 }
 
 /// Every sealed note, opened, as `(id, title, text)`. One that won't open is left out.
@@ -102,13 +111,13 @@ fn unsealed(connection: &Connection, key: &Key) -> Result<Vec<(i64, String, Stri
 /// Clears what the text of a note that has just been sealed left behind: the search index is built again
 /// without it, and the write-ahead log, which still holds the old pages, is emptied. Freed pages are
 /// already zeroed, because the database is opened with `secure_delete`.
-fn scrub(connection: &Connection) -> Result<()> {
+pub(crate) fn scrub(connection: &Connection) -> Result<()> {
     connection.execute("INSERT INTO note_search (note_search) VALUES ('rebuild')", [])?;
     connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     Ok(())
 }
 
-const LOCKED: &str = "This note is locked. Unlock your notes to open it.";
+pub(crate) const LOCKED: &str = "This note is locked. Unlock your notes to open it.";
 
 /// `[[Title]]`, `[[Title#heading]]` and `[[Title|shown text]]`.
 static LINK: LazyLock<Regex> =
@@ -183,7 +192,10 @@ fn references(body: &str) -> (BTreeSet<String>, BTreeSet<String>) {
 
 fn excerpt(body: &str) -> String {
     let mut text = String::new();
-    for line in body.lines() {
+    // A note that is only pictures says how many it has.
+    let pictures = note_images::IMAGE.find_iter(body).count();
+    let words = note_images::IMAGE.replace_all(body, "");
+    for line in words.lines() {
         let line = line.trim().trim_start_matches(['#', '>', '-', '*', ' ']);
         if line.is_empty() || line.starts_with("```") {
             continue;
@@ -196,7 +208,11 @@ fn excerpt(body: &str) -> String {
             break;
         }
     }
-    text.chars().take(160).collect()
+    match (text.is_empty(), pictures) {
+        (true, 1) => "1 image".to_owned(),
+        (true, 2..) => format!("{pictures} images"),
+        _ => text.chars().take(160).collect(),
+    }
 }
 
 /// Trims a folder path and drops empty levels: ` a//b/ ` becomes `a/b`.
@@ -256,7 +272,7 @@ fn add_folder(connection: &Connection, path: &str) -> Result<()> {
 
 /// Reads a note. Without the key a locked note comes back with only what the list needs: no text,
 /// excerpt, tags or links.
-fn load(connection: &Connection, id: i64, key: Option<&Key>) -> Result<Note> {
+pub(crate) fn load(connection: &Connection, id: i64, key: Option<&Key>) -> Result<Note> {
     let (mut meta, mut body, sealed) = connection
         .query_row(
             "SELECT id, title, folder, pinned, created, updated, body, locked, sealed FROM notes WHERE id = ?1",
@@ -483,6 +499,9 @@ impl Db {
                 )?;
                 index(&transaction, id, text)?;
             }
+            if locked != before.meta.locked {
+                note_images::reseal(&transaction, id, key.context(LOCKED)?, locked)?;
+            }
             changed |= body.is_some();
         }
         if let Some(folder) = &patch.folder {
@@ -517,6 +536,7 @@ impl Db {
             transaction
                 .execute("UPDATE notes SET body = '', sealed = ?2 WHERE id = ?1", params![id, seal(key, *id, body)?])?;
             index(&transaction, *id, "")?;
+            note_images::reseal(&transaction, *id, key, true)?;
         }
         transaction.commit()?;
         if !waiting.is_empty() {
