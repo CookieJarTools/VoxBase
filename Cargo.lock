@@ -5882,7 +5882,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voxbase"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5909,7 +5909,7 @@ dependencies = [
 
 [[package]]
 name = "voxbase_auth"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "getrandom 0.3.4",
@@ -5923,7 +5923,7 @@ dependencies = [
 
 [[package]]
 name = "voxbase_core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -5937,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "voxbase_mail"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "ammonia",
  "anyhow",
