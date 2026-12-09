@@ -1,3 +1,6 @@
+import { invoke } from '@tauri-apps/api/core'
+
+import { inTauri } from '../../lib/backend'
 import { api } from './api'
 
 /** `![shown text](image:12)`: a picture kept with the note. */
@@ -40,12 +43,29 @@ export function showImages(root: HTMLElement) {
   }
 }
 
-/** The picture files among what was pasted or dropped. */
+/**
+ * The picture files among what was pasted or dropped. WebKitGTK hands over a picture copied from a web page
+ * as an empty file, which is left out here; `clipboardPicture` fetches it instead.
+ */
 export function pictureFiles(data: DataTransfer | null): File[] {
   if (!data) return []
-  const fromItems = [...data.items].filter((item) => item.kind === 'file' && item.type.startsWith('image/')).map((item) => item.getAsFile())
-  const files = fromItems.filter((file): file is File => file !== null)
-  return files.length > 0 ? files : [...data.files].filter((file) => file.type.startsWith('image/'))
+  const picture = (file: File | null): file is File => file !== null && file.type.startsWith('image/') && file.size > 0
+  const files = [...data.items].filter((item) => item.kind === 'file').map((item) => item.getAsFile()).filter(picture)
+  return files.length > 0 ? files : [...data.files].filter(picture)
+}
+
+/**
+ * The picture on the system clipboard, for a paste that brought no picture with it, such as one copied from a
+ * web page and pasted on Linux.
+ */
+export async function clipboardPicture(): Promise<File | null> {
+  if (!inTauri) return null
+  const found = await invoke<{ mime: string; data: string } | null>('clipboard_picture')
+  if (!found) return null
+  const binary = atob(found.data)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
+  return new File([bytes], `image.${found.mime.slice('image/'.length)}`, { type: found.mime })
 }
 
 function base64(file: File): Promise<string> {

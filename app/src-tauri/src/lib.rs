@@ -5,6 +5,7 @@ mod app;
 mod backend;
 #[cfg(debug_assertions)]
 mod bridge;
+mod clipboard;
 mod editor;
 mod git;
 mod issues;
@@ -89,7 +90,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(backend)
         .manage(app::State::new(home, startup_link))
-        .invoke_handler(tauri::generate_handler![call, app::app_prefs, app::app_set_prefs, app::app_startup_link, app::app_update_check, app::app_update_install])
+        .invoke_handler(tauri::generate_handler![call, app::app_prefs, app::app_set_prefs, app::app_startup_link, app::app_update_check, app::app_update_install, clipboard::clipboard_picture])
         .on_window_event(|window, event| {
             // With "keep running in the tray" on, closing the window only hides it, so mail keeps arriving.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event

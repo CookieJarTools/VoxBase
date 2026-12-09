@@ -8,7 +8,7 @@ import { tags } from '@lezer/highlight'
 import { useEffect, useRef } from 'react'
 import { issueKeyPattern, openRef, useMentions } from '../../shell/links'
 import { fail } from '../../shell/store'
-import { adoptPictures, IMAGE, imageUrl, keepPictures, pictureFiles } from './images'
+import { adoptPictures, clipboardPicture, IMAGE, imageUrl, keepPictures, pictureFiles } from './images'
 import { useNotes } from './store'
 
 const LINK = /\[\[([^\]\[|#\n]+)(#[^\]\[|\n]*)?(\|[^\]\[\n]*)?\]\]/g
@@ -120,9 +120,23 @@ function takePictures(noteId: number) {
     paste: (event, view) => {
       const files = pictureFiles(event.clipboardData)
       const text = event.clipboardData?.getData('text/plain') ?? ''
+      const { from, to } = view.state.selection.main
+      // A paste with no text and no picture may still be a picture: see `clipboardPicture`.
+      if (files.length === 0 && !text.trim()) {
+        event.preventDefault()
+        void clipboardPicture()
+          .then(async (file) => {
+            if (!view.dom.isConnected) return
+            // Nothing there after all: the paste was only blank space, and goes in as it came.
+            if (!file) return text && view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.paste' })
+            const shown = await keepPictures(noteId, [file])
+            if (view.dom.isConnected) placePictures(view, Math.min(from, view.state.doc.length), shown)
+          })
+          .catch(fail)
+        return true
+      }
       if (files.length === 0 && !new RegExp(IMAGE.source).test(text)) return false
       event.preventDefault()
-      const { from, to } = view.state.selection.main
       if (files.length === 0) {
         void adoptPictures(noteId, text)
           .then((adopted) => view.dom.isConnected && view.dispatch(view.state.replaceSelection(adopted), { userEvent: 'input.paste', scrollIntoView: true }))

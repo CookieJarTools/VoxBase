@@ -50,3 +50,7 @@ rusqlite.workspace = true
 
 # --- mail ---
 voxbase_mail = { path = "../../crates/voxbase_mail" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The system clipboard, for a picture pasted into a note; the same GTK the window runs on.
+gtk = "0.18"
