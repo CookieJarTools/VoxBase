@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { call, inTauri, listen } from '../../lib/backend'
 import { bytes, hueOf } from '../../lib/format'
 import { Icon } from '../../shell/Icon'
@@ -10,8 +10,32 @@ import type { Attachment, Line, Opened, Preview, Span } from './types'
 import { Linked, RefText } from '../../shell/Linked'
 import { actionsFor, useLinkPicker } from '../../shell/links'
 
-/** The frame may run nothing and reach nothing: no scripts, no origin of its own, no forms, no popups. */
-const SANDBOX = ''
+/**
+ * The frame may run nothing and reach nothing: no scripts, no forms, no popups, no moving the app. It
+ * shares the app's origin only so the app can reach in and take its link clicks; without `allow-scripts`
+ * nothing in the message can make use of that.
+ */
+const SANDBOX = 'allow-same-origin'
+
+/**
+ * Takes the clicks on the frame's links and opens them the way links open everywhere else. The back end
+ * left the links with no `href`, only `data-href`, so the message itself never goes anywhere inside the frame.
+ */
+function catchLinks(frame: HTMLIFrameElement) {
+  const page = frame.contentDocument
+  if (!page) return
+  const follow = (event: MouseEvent) => {
+    // Elements from the frame's document aren't instances of this window's Element, so no instanceof here.
+    const link = (event.target as Element | null)?.closest?.('a[data-href], a[href], area[href]')
+    if (!link) return
+    event.preventDefault()
+    if (event.type === 'auxclick' && event.button !== 1) return
+    const url = link.getAttribute('data-href') ?? link.getAttribute('href')
+    if (url) openLink(url)
+  }
+  page.addEventListener('click', follow)
+  page.addEventListener('auxclick', follow)
+}
 
 /** The page for the frame, with each image that has been fetched put where its placeholder was. */
 function pageWith(page: string, images: Images): string {
@@ -61,7 +85,7 @@ function Message({ opened }: { opened: Opened }) {
   const shown: Mode = mode === 'original' && !original ? 'simplified' : mode === 'plain' && !opened.plain ? 'simplified' : mode
   const page = useMemo(() => (original ? pageWith(original.page, images) : ''), [original, images])
 
-  const more = (event: MouseEvent) => {
+  const more = (event: ReactMouseEvent) => {
     const rect = event.currentTarget.getBoundingClientRect()
     const menu: MenuEntry[] = messageMenu(detail, { x: rect.right, y: rect.bottom + 4 })
     if (original) {
@@ -70,7 +94,7 @@ function Message({ opened }: { opened: Opened }) {
         menu.push({
           label: 'Links in this message…',
           icon: 'link',
-          // A sandboxed frame can't hand a click back, so the links are offered here, each with its real target.
+          // Every link with its real target, so one that says one thing and points at another shows.
           run: () =>
             setTimeout(() =>
               useShell.getState().openMenu(
@@ -199,7 +223,14 @@ function Message({ opened }: { opened: Opened }) {
           Downloading this message…
         </div>
       ) : shown === 'original' && original ? (
-        <iframe className="mail-frame" title="The message as its sender laid it out" sandbox={SANDBOX} referrerPolicy="no-referrer" srcDoc={page} />
+        <iframe
+          className="mail-frame"
+          title="The message as its sender laid it out"
+          sandbox={SANDBOX}
+          referrerPolicy="no-referrer"
+          srcDoc={page}
+          onLoad={(event) => catchLinks(event.currentTarget)}
+        />
       ) : (
         <div className="scroll mail-body">
           <Text lines={(shown === 'plain' ? opened.plain : opened.simplified) ?? []} mono={mono || shown === 'plain'} />

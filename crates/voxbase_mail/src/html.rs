@@ -199,7 +199,7 @@ const PAGE_POLICY: &str = "default-src 'none'; img-src data:; style-src 'unsafe-
 /// Most mail is designed for dark text on a white page.
 const PAGE_STYLE: &str = "html{background:#fff;color:#1f2328;font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif}\
     body{margin:16px;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}\
-    a{color:#0969da;text-decoration:underline;cursor:default}blockquote{margin:0 0 0 8px;padding-left:10px;\
+    a{color:#0969da;text-decoration:underline;cursor:default}a[data-href]{cursor:pointer}blockquote{margin:0 0 0 8px;padding-left:10px;\
     border-left:2px solid #d0d7de;color:#57606a}pre{white-space:pre-wrap}\
     img[src^='vbimg:']{display:inline-block;min-width:24px;min-height:24px;outline:1px dashed #d0d7de;outline-offset:-1px}";
 
@@ -209,7 +209,7 @@ pub struct Original {
     pub page: String,
     /// The remote images it refers to, in the order of their `vbimg:N` placeholders.
     pub remote_images: Vec<String>,
-    /// Every link in it, with its text, since a sandboxed frame can't hand a click back to the app.
+    /// Every link in it, with its text. The app takes the clicks on them from inside the frame.
     pub links: Vec<PageLink>,
 }
 
@@ -381,8 +381,9 @@ pub fn fetch_image(url: &str) -> anyhow::Result<String> {
     data_url(&bytes).ok_or_else(|| anyhow::anyhow!("that address didn't send a picture"))
 }
 
-/// Walks the cleaned HTML and takes the `href` off every link, leaving its target as the tooltip, so a
-/// click can't take the frame to another page. Returns the new HTML and the links it found.
+/// Walks the cleaned HTML and takes the `href` off every link, leaving its target as the tooltip and in
+/// `data-href`, so a click can't take the frame to another page: the app reads `data-href` and opens it
+/// itself. Returns the new HTML and the links it found.
 ///
 /// The input is what the cleaner wrote out, so every attribute is `name="value"` with `"` escaped inside,
 /// and `<` only starts a tag except inside `<style>`.
