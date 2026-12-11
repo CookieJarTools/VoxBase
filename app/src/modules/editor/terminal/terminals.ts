@@ -6,6 +6,7 @@ import { ptyExits, ptyOutput, startEvents } from '../lib/events'
 import { ipc } from '../lib/ipc'
 import { useStore } from '../store/store'
 import { usePanel } from '../store/panel'
+import { samePath } from '../lib/paths'
 
 /**
  * Terminal sessions. Each has an xterm.js screen kept alive outside React (so
@@ -20,6 +21,19 @@ export interface TerminalInfo {
   exitCode?: number | null
   /** Program runs (for run configurations, once they are ported) rather than an interactive shell. */
   kind: 'shell' | 'run'
+  /** The project open when it started. Switching projects hides the others' terminals and leaves them running. */
+  root: string | null
+}
+
+/** True when `terminal` belongs to the project `root`; one started with no folder open belongs to every project. */
+export function inProject(terminal: TerminalInfo, root: string | null): boolean {
+  return terminal.root === null || (root !== null && samePath(terminal.root, root))
+}
+
+/** The open project's terminals. */
+export function projectTerminals(terminals: TerminalInfo[]): TerminalInfo[] {
+  const root = useStore.getState().root
+  return terminals.filter((t) => inProject(t, root))
 }
 
 interface Session {
@@ -185,15 +199,16 @@ export async function openTerminal(options: TerminalOptions = {}): Promise<numbe
   if (options.onExit) exitListeners.set(id, options.onExit)
 
   const kind = options.kind ?? 'shell'
+  const root = useStore.getState().root
   useTerminals.setState((s) => ({
-    terminals: [...s.terminals, { id, title: options.title ?? `Terminal ${s.terminals.filter((t) => t.kind === 'shell').length + 1}`, kind }],
+    terminals: [...s.terminals, { id, title: options.title ?? `Terminal ${s.terminals.filter((t) => t.kind === 'shell' && inProject(t, root)).length + 1}`, kind, root }],
     active: id
   }))
   if (kind === 'shell') usePanel.getState().show('terminal')
 
   try {
     const ptyId = await ipc.ptySpawn({
-      cwd: options.cwd ?? useStore.getState().root ?? '.',
+      cwd: options.cwd ?? root ?? '.',
       program: options.program ?? null,
       args: options.args ?? [],
       commandLine: options.commandLine ?? null,
@@ -259,7 +274,14 @@ export function closeTerminal(id: number) {
   })
   // Closing the last shell hides the panel rather than starting a new one.
   const panel = usePanel.getState()
-  if (kind === 'shell' && panel.view === 'terminal' && !useTerminals.getState().terminals.some((t) => t.kind === 'shell')) panel.close()
+  if (kind === 'shell' && panel.view === 'terminal' && !projectTerminals(useTerminals.getState().terminals).some((t) => t.kind === 'shell')) panel.close()
+}
+
+/** Stops and closes the terminals a project started, for when it leaves the project list. */
+export function closeProjectTerminals(root: string) {
+  for (const t of useTerminals.getState().terminals) {
+    if (t.root !== null && samePath(t.root, root)) closeTerminal(t.id)
+  }
 }
 
 export function clearTerminal(id: number) {

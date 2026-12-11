@@ -14,6 +14,7 @@ import { SettingsDialog } from './components/Settings'
 import { StatusBar } from './components/StatusBar'
 import { UsagesPopup } from './components/UsagesPopup'
 import { Welcome } from './components/Welcome'
+import { switchProject } from './components/ProjectSwitcher'
 import { installAutoSave, openFolderSafely } from './editor/autoSave'
 import { installSessionSaving, restoreSession } from './editor/session'
 import { allViews, getView } from './editor/views'
@@ -34,7 +35,7 @@ import { installTests } from './tests/runner'
 import { installUnity } from './unity/unity'
 import { allActions, installKeymap, shortcutLabel } from './keymap/keymap'
 import { startEvents } from './lib/events'
-import { baseName } from './lib/paths'
+import { baseName, samePath } from './lib/paths'
 import { stopAllServers } from './lsp/servers'
 import { useStore } from './store/store'
 
@@ -121,12 +122,12 @@ const CATEGORY_ICONS: Record<string, IconName> = {
 }
 
 /** Actions worth offering from another module; running one brings the editor to the front first. */
-const FROM_ELSEWHERE = new Set(['app.openFolder', 'search.everywhere', 'search.text', 'nav.file', 'view.newTerminal', 'app.settings', 'app.newProject'])
+const FROM_ELSEWHERE = new Set(['app.openFolder', 'app.switchProject', 'search.everywhere', 'search.text', 'nav.file', 'view.newTerminal', 'app.settings', 'app.newProject'])
 
 function commands(): PaletteCommand[] {
   const shell = useShell.getState()
   const front = shell.module === 'editor'
-  const { root, active, recent } = useStore.getState()
+  const { root, active, recent, projects } = useStore.getState()
   const hasEditor = !!getView(active)
   const needsFolder = /^(search|nav|explorer|view|diff|edit|run|debug|git)\./
 
@@ -144,8 +145,18 @@ function commands(): PaletteCommand[] {
         }
       })
     )
+  // Each project in the switcher, then recent folders (shared with Whisk) that aren't projects.
+  const others = projects.filter((path) => !root || !samePath(path, root))
+  const switches = others.map(
+    (path): PaletteCommand => ({
+      label: `${front ? '' : 'Code: '}Switch to ${baseName(path)}`,
+      hint: path,
+      icon: 'folder',
+      run: () => void switchProject(path)
+    })
+  )
   const folders = recent
-    .filter((path) => path !== root)
+    .filter((path) => (!root || !samePath(path, root)) && !projects.some((p) => samePath(p, path)))
     .map(
       (path): PaletteCommand => ({
         label: `${front ? 'Open' : 'Code: Open'} ${baseName(path)}`,
@@ -161,7 +172,7 @@ function commands(): PaletteCommand[] {
   const elsewhere = root
     ? actionsFor(`folder:${root}`).flatMap((action): PaletteCommand[] => (action === 'divider' ? [] : [{ label: `${front ? '' : 'Code: '}${action.label} (${baseName(root)})`, icon: action.icon ?? 'arrowRight', run: action.run }]))
     : []
-  return [...actions, ...elsewhere, ...folders]
+  return [...switches, ...actions, ...elsewhere, ...folders]
 }
 
 /** `file:/path/to/file.rs` or `file:/path/to/file.rs:40`. A Windows drive letter's colon is not a line number. */

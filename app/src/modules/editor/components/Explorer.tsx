@@ -9,6 +9,7 @@ import { languageFor } from '../lib/languages'
 import { baseName, isAbsolute, isInside, joinPath, relativePath, samePath } from '../lib/paths'
 import { useStore } from '../store/store'
 import { pickFolder } from './Welcome'
+import { ProjectRow, ProjectSwitcher, openProjectSwitcher } from './ProjectSwitcher'
 import { repoRelative } from '../git/git'
 import { useGit } from '../git/store'
 import { actionsFor, useLinkPicker } from '../../../shell/links'
@@ -349,13 +350,22 @@ function FileTree({ root }: { root: string }) {
 }
 
 function NoFolder() {
-  const recent = useStore((s) => s.recent)
+  const projects = useStore((s) => s.projects)
+  const recent = useStore((s) => s.recent).filter((path) => !projects.some((p) => samePath(p, path)))
   return (
     <>
       <button className="nav-item" onClick={() => void pickFolder()}>
         <Icon name="folderOpen" size={16} />
         Open folder…
       </button>
+      {projects.length > 0 && <div className="nav-heading">Projects</div>}
+      {projects.length > 0 && (
+        <div role="listbox" aria-label="Projects" className="ed-project-list">
+          {projects.map((path) => (
+            <ProjectRow key={path} path={path} current={false} />
+          ))}
+        </div>
+      )}
       {recent.length > 0 && <div className="nav-heading">Recent folders</div>}
       {recent.map((path) => (
         <button key={path} className="nav-item" title={path} onClick={() => void openFolderSafely(path)}>
@@ -383,11 +393,10 @@ export function Explorer() {
   }
 
   const folderMenu = (e: MouseEvent) => {
-    const { showHidden, setShowHidden, refreshTree, recent } = useStore.getState()
-    const others = recent.filter((path) => !samePath(path, root)).slice(0, 5)
+    const { showHidden, setShowHidden, refreshTree } = useStore.getState()
     menuAt(e, [
+      { label: 'Switch project…', icon: 'folder', run: openProjectSwitcher },
       { label: 'Open another folder…', icon: 'folderOpen', run: () => void pickFolder() },
-      ...others.map((path): MenuEntry => ({ label: `Open ${baseName(path)}`, icon: 'folder', run: () => void openFolderSafely(path) })),
       'divider',
       { label: showHidden ? 'Hide project noise (.meta, .csproj, logs)' : 'Show hidden files', icon: 'eye', run: () => setShowHidden(!showHidden) },
       { label: 'Refresh', icon: 'refresh', run: refreshTree },
@@ -400,6 +409,7 @@ export function Explorer() {
 
   return (
     <div className="ed-root ed-nav">
+      <ProjectSwitcher />
       <Section title="Open editors" count={tabCount} open={openEditors} onToggle={() => setOpenEditors((o) => !o)}>
         <OpenEditors />
       </Section>

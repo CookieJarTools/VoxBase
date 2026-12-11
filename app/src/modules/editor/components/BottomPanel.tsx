@@ -7,12 +7,14 @@ import {
   fitTerminal,
   focusTerminal,
   openTerminal,
+  inProject,
   stopTerminal,
   useTerminals,
   type TerminalInfo
 } from '../terminal/terminals'
 import { shortcutLabel } from '../keymap/keymap'
 import { Icon } from '../../../shell/Icon'
+import { useStore } from '../store/store'
 
 const MIN_HEIGHT = 120
 
@@ -41,7 +43,8 @@ function TerminalScreen({ id, visible }: { id: number; visible: boolean }) {
 export function TerminalTabs({ kind, empty, actions }: { kind: TerminalInfo['kind']; empty: ReactNode; actions?: ReactNode }) {
   const all = useTerminals((s) => s.terminals)
   const active = useTerminals((s) => s.active)
-  const terminals = all.filter((t) => t.kind === kind)
+  const root = useStore((s) => s.root)
+  const terminals = all.filter((t) => t.kind === kind && inProject(t, root))
   const current = terminals.find((t) => t.id === active) ?? terminals[terminals.length - 1]
 
   return (
@@ -131,7 +134,8 @@ export function BottomPanel() {
   const height = usePanel((s) => s.height)
   const show = usePanel((s) => s.show)
   const close = usePanel((s) => s.close)
-  const shells = useTerminals((s) => s.terminals.filter((t) => t.kind === 'shell').length)
+  const root = useStore((s) => s.root)
+  const shells = useTerminals((s) => s.terminals.filter((t) => t.kind === 'shell' && inProject(t, root)).length)
 
   // Opening the terminal view with nothing in it starts a shell, as Rider does.
   useEffect(() => {

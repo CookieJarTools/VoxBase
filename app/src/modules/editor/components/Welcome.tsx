@@ -7,6 +7,8 @@ import { shortcutLabel } from '../keymap/keymap'
 import { ipc } from '../lib/ipc'
 import { useSettings } from '../store/settings'
 import { useStore } from '../store/store'
+import { samePath } from '../lib/paths'
+import { switchProject } from './ProjectSwitcher'
 
 /** Asks which folder to open. The folder dialog only exists inside the window; a browser tab asks for the path. */
 export async function pickFolder() {
@@ -34,7 +36,8 @@ const TIPS: [string, string][] = [
 
 /** What the Code module shows before a folder is open. */
 export function Welcome() {
-  const recent = useStore((s) => s.recent)
+  const projects = useStore((s) => s.projects)
+  const recent = useStore((s) => s.recent).filter((path) => !projects.some((p) => samePath(p, path)))
   // Re-render when the keymap changes so the tips show the current shortcuts.
   useSettings((s) => s.keymapPreset + JSON.stringify(s.keyOverrides))
   return (
@@ -50,6 +53,16 @@ export function Welcome() {
             <Icon name="plus" size={14} /> New project…
           </button>
         </div>
+        {projects.length > 0 && (
+          <div className="ed-welcome-list">
+            <div className="ed-welcome-label">Projects</div>
+            {projects.map((p) => (
+              <button key={p} className="ed-welcome-recent" title={p} onClick={() => void switchProject(p)}>
+                {p}
+              </button>
+            ))}
+          </div>
+        )}
         {recent.length > 0 && (
           <div className="ed-welcome-list">
             <div className="ed-welcome-label">Recent folders</div>

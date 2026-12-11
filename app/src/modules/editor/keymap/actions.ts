@@ -17,6 +17,7 @@ import { showParameterInfo } from '../editor/signatureHelp'
 import { showQuickFixes } from '../lsp/codeActions'
 import { confirm } from '../../../shell/store'
 import { pickFolder } from '../components/Welcome'
+import { openProjectSwitcher } from '../components/ProjectSwitcher'
 import { compareWithClipboard, compareWithFile } from '../editor/compare'
 import { usePanel } from '../store/panel'
 import { openTerminal } from '../terminal/terminals'
@@ -133,6 +134,7 @@ export const BUILT_IN_ACTIONS: Action[] = [
   { id: 'app.actions', title: 'Find action', category: 'General', run: () => store().openPalette('actions') },
   { id: 'app.openFolder', title: 'Open folder…', category: 'General', run: () => void pickFolder() },
   { id: 'app.closeFolder', title: 'Close folder', category: 'General', run: () => void closeFolderSafely() },
+  { id: 'app.switchProject', title: 'Switch project…', category: 'General', run: openProjectSwitcher },
   { id: 'explorer.hidden', title: 'Show / hide hidden files', category: 'Layout', run: () => store().setShowHidden(!store().showHidden) },
   { id: 'explorer.refresh', title: 'Refresh explorer', category: 'Layout', run: () => store().refreshTree() },
 

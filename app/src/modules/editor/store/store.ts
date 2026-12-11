@@ -100,6 +100,9 @@ export interface CursorInfo {
 
 interface State {
   root: string | null
+  /** Folders kept in the project switcher, in the order they were added; they stay until removed. */
+  projects: string[]
+  /** Recent folders, shared with Whisk. */
   recent: string[]
   expanded: Record<string, boolean>
   tabs: Tab[]
@@ -123,9 +126,14 @@ interface State {
   /** Which Settings page to show when it opens. */
   settingsSection: string | null
   wizardOpen: boolean
+  /** The project switcher's list, open under its button in the sidebar. */
+  projectPicker: boolean
 
   openFolder(path: string): void
   closeFolder(): void
+  /** Takes a folder out of the project switcher (and the recent folders); it doesn't close it. */
+  removeProject(path: string): void
+  setProjectPicker(open: boolean): void
   toggleDir(path: string): void
   openFile(path: string): Promise<boolean>
   closeTab(path: string): void
@@ -159,6 +167,7 @@ interface State {
 
 const RECENT_KEY = 'whisk.recent'
 const ROOT_KEY = 'voxbase.editor.root'
+const PROJECTS_KEY = 'voxbase.editor.projects'
 const HIDDEN_KEY = 'whisk.showHidden'
 
 function loadJson<T>(key: string, fallback: T): T {
@@ -183,8 +192,12 @@ function withoutLongPathPrefix(path: string): string {
   return path.startsWith('\\\\?\\') ? path.slice(4) : path
 }
 
+const initialRoot = ((r) => (r ? withoutLongPathPrefix(r) : null))(loadJson<string | null>(ROOT_KEY, null))
+
 export const useStore = create<State>((set, get) => ({
-  root: ((r) => (r ? withoutLongPathPrefix(r) : null))(loadJson<string | null>(ROOT_KEY, null)),
+  root: initialRoot,
+  // Before there was a list, the one open folder was the project.
+  projects: loadJson<string[] | null>(PROJECTS_KEY, null) ?? (initialRoot ? [initialRoot] : []),
   recent: getShared<string[]>(RECENT_KEY, []),
   expanded: {},
   tabs: [],
@@ -203,19 +216,33 @@ export const useStore = create<State>((set, get) => ({
   settingsOpen: false,
   settingsSection: null,
   wizardOpen: false,
+  projectPicker: false,
 
   openFolder(rawPath) {
     const path = withoutLongPathPrefix(rawPath)
     const recent = [path, ...get().recent.filter((p) => !samePath(p, path)).map(withoutLongPathPrefix)].slice(0, 8)
     setShared(RECENT_KEY, recent)
     saveJson(ROOT_KEY, path)
-    set({ root: path, recent, expanded: { [path]: true }, tabs: [], active: null, paneActive: [null, null], focusedPane: 0, dirty: {}, cursor: null })
+    const known = get().projects.some((p) => samePath(p, path))
+    const projects = known ? get().projects : [...get().projects, path]
+    if (!known) saveJson(PROJECTS_KEY, projects)
+    set({ root: path, projects, recent, expanded: { [path]: true }, tabs: [], active: null, paneActive: [null, null], focusedPane: 0, dirty: {}, cursor: null })
   },
 
   closeFolder() {
     saveJson(ROOT_KEY, null)
     set({ root: null, tabs: [], active: null, paneActive: [null, null], focusedPane: 0, dirty: {}, cursor: null })
   },
+
+  removeProject(path) {
+    const projects = get().projects.filter((p) => !samePath(p, path))
+    const recent = get().recent.filter((p) => !samePath(p, path))
+    saveJson(PROJECTS_KEY, projects)
+    if (recent.length !== get().recent.length) setShared(RECENT_KEY, recent)
+    set({ projects, recent })
+  },
+
+  setProjectPicker: (open) => set({ projectPicker: open }),
 
   toggleDir(path) {
     set((s) => ({ expanded: { ...s.expanded, [path]: !s.expanded[path] } }))
