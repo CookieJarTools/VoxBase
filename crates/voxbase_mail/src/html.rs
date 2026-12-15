@@ -61,6 +61,15 @@ pub fn to_plain(html: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The words alone, with no markers for bold or links: for the list's preview and for search.
+pub fn to_words(html: &str) -> String {
+    html2text::config::plain_no_decorate()
+        .raw_mode(true)
+        .link_footnotes(false)
+        .string_from_read(html.as_bytes(), 200)
+        .unwrap_or_default()
+}
+
 /// Collects lines, keeping at most one empty line between two with text and none at either end.
 #[derive(Default)]
 struct Lines {

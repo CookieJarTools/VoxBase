@@ -99,6 +99,14 @@ CREATE TABLE IF NOT EXISTS sender_rules(
     addr TEXT PRIMARY KEY,
     category INTEGER NOT NULL
 );
+-- Which conversation each Message-ID belongs to, including IDs only seen in another message's
+-- References, so a reply that arrives before what it answers still joins it.
+CREATE TABLE IF NOT EXISTS thread_ids(
+    account TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    thread INTEGER NOT NULL,
+    PRIMARY KEY(account, message_id)
+);
 CREATE TABLE IF NOT EXISTS status(
     account TEXT PRIMARY KEY,
     state TEXT NOT NULL,
@@ -173,6 +181,10 @@ fn prepare(conn: Connection) -> Result<Connection> {
     add_column(&conn, "contacts", "sent", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(&conn, "folders", "server_count", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(&conn, "folders", "fetch_older", "INTEGER NOT NULL DEFAULT 0")?;
+    // The conversation a message is in: the id of a message in it. Filled in as mail is saved, and
+    // for mail saved before conversations by `conversations::thread_unthreaded`.
+    add_column(&conn, "messages", "thread", "INTEGER")?;
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread)")?;
     Ok(conn)
 }
 
@@ -340,14 +352,20 @@ impl Folder {
 }
 
 pub fn folders(conn: &Connection) -> Result<Vec<Folder>> {
-    let mut stmt = conn.prepare(
+    folder_counts(conn, false)
+}
+
+/// The folders, with unread mail counted by conversation when `by_thread`, as the list shows it.
+pub fn folder_counts(conn: &Connection, by_thread: bool) -> Result<Vec<Folder>> {
+    let unread = if by_thread { "COUNT(DISTINCT m.thread)" } else { "COUNT(*)" };
+    let mut stmt = conn.prepare(&format!(
         "SELECT f.id, f.account, f.path, f.name, f.role, f.delimiter,
-                (SELECT COUNT(*) FROM messages m WHERE m.folder = f.id AND m.hidden = 0 AND m.seen = 0),
+                (SELECT {unread} FROM messages m WHERE m.folder = f.id AND m.hidden = 0 AND m.seen = 0),
                 (SELECT COUNT(*) FROM messages m WHERE m.folder = f.id AND m.hidden = 0),
-                (SELECT COUNT(*) FROM messages m WHERE m.folder = f.id AND m.hidden = 0 AND m.seen = 0 AND m.category = 0),
+                (SELECT {unread} FROM messages m WHERE m.folder = f.id AND m.hidden = 0 AND m.seen = 0 AND m.category = 0),
                 f.server_count, f.fetch_older
-         FROM folders f",
-    )?;
+         FROM folders f"
+    ))?;
     let mut folders: Vec<Folder> = stmt
         .query_map([], |row| {
             Ok(Folder {
@@ -628,6 +646,31 @@ pub fn store_body(conn: &Connection, id: i64, parsed: &Parsed, raw: &[u8]) -> Re
     Ok(())
 }
 
+/// Rewrites the previews saved before HTML was turned into text for them, which showed the page's
+/// markup in the list. Only messages whose preview starts with a tag are read again, so once they are
+/// fixed this finds nothing. Returns how many it fixed.
+pub fn repair_html_previews(conn: &mut Connection) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let broken: Vec<(i64, i64, Vec<u8>)> = tx
+        .prepare(
+            "SELECT m.id, m.date, r.data FROM messages m JOIN raw r ON r.message = m.id WHERE m.snippet LIKE '<%'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut fixed = 0;
+    for (id, date, raw) in broken {
+        let parsed = crate::mail::parse::parse(&raw, date);
+        if parsed.snippet.starts_with('<') {
+            continue;
+        }
+        tx.execute("UPDATE messages SET snippet = ?2 WHERE id = ?1", params![id, parsed.snippet])?;
+        tx.execute("UPDATE search SET body = ?2 WHERE rowid = ?1", params![id, parsed.search_text])?;
+        fixed += 1;
+    }
+    tx.commit()?;
+    Ok(fixed)
+}
+
 /// Takes the server's flags, except on messages whose own change is still waiting to reach it.
 pub fn update_flags(conn: &Connection, folder: i64, uid: u32, flags: Flags) -> Result<bool> {
     let changed = conn.execute(
@@ -718,10 +761,10 @@ impl Summary {
     }
 }
 
-const SUMMARY_COLUMNS: &str = "m.id, m.account, m.folder, m.subject, m.from_name, m.from_addr, m.to_list, m.date,
+pub(crate) const SUMMARY_COLUMNS: &str = "m.id, m.account, m.folder, m.subject, m.from_name, m.from_addr, m.to_list, m.date,
                                m.snippet, m.seen, m.flagged, m.answered, m.attachments, m.category";
 
-fn summary_row(row: &rusqlite::Row) -> rusqlite::Result<Summary> {
+pub(crate) fn summary_row(row: &rusqlite::Row) -> rusqlite::Result<Summary> {
     Ok(Summary {
         id: row.get(0)?,
         account: row.get(1)?,
@@ -785,9 +828,30 @@ pub fn list(
     everywhere: bool,
     limit: i64,
 ) -> Result<Vec<Summary>> {
-    let mut sql =
-        format!("SELECT {SUMMARY_COLUMNS} FROM messages m JOIN folders f ON f.id = m.folder WHERE m.hidden = 0");
-    let mut args: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    let (conditions, mut args) = view_conditions(view, category, filter, search, everywhere);
+    let sql = format!(
+        "SELECT {SUMMARY_COLUMNS} FROM messages m JOIN folders f ON f.id = m.folder WHERE {conditions}
+         ORDER BY m.date DESC LIMIT ?"
+    );
+    args.push(Box::new(limit));
+    let mut stmt = conn.prepare(&sql)?;
+    let params: Vec<&dyn rusqlite::ToSql> = args.iter().map(|arg| arg.as_ref()).collect();
+    let rows = stmt.query_map(params.as_slice(), summary_row)?.collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub(crate) type SqlArgs = Vec<Box<dyn rusqlite::ToSql>>;
+
+/// The `WHERE` conditions, on `messages m JOIN folders f`, for the messages a list shows.
+pub(crate) fn view_conditions(
+    view: &View,
+    category: Option<Category>,
+    filter: Filter,
+    search: &str,
+    everywhere: bool,
+) -> (String, SqlArgs) {
+    let mut sql = String::from("m.hidden = 0");
+    let mut args: SqlArgs = Vec::new();
     // A search everywhere looks past the folder being shown, to every folder but Trash and Junk.
     let everywhere = everywhere && !search.trim().is_empty();
     match view {
@@ -843,13 +907,7 @@ pub fn list(
         sql.push_str(" AND m.id IN (SELECT rowid FROM search WHERE search MATCH ?)");
         args.push(Box::new(fts));
     }
-    sql.push_str(" ORDER BY m.date DESC LIMIT ?");
-    args.push(Box::new(limit));
-
-    let mut stmt = conn.prepare(&sql)?;
-    let params: Vec<&dyn rusqlite::ToSql> = args.iter().map(|arg| arg.as_ref()).collect();
-    let rows = stmt.query_map(params.as_slice(), summary_row)?.collect::<rusqlite::Result<_>>()?;
-    Ok(rows)
+    (sql, args)
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -885,10 +943,14 @@ pub fn raw(conn: &Connection, id: i64) -> Result<Option<Vec<u8>>> {
     Ok(conn.query_row("SELECT data FROM raw WHERE message = ?1", [id], |row| row.get(0)).optional()?)
 }
 
-pub fn unread_in_inboxes(conn: &Connection, primary_only: bool) -> Result<i64> {
+/// Unread mail in every inbox: messages, or conversations when `by_thread`.
+pub fn unread_in_inboxes(conn: &Connection, primary_only: bool, by_thread: bool) -> Result<i64> {
+    let count = if by_thread { "COUNT(DISTINCT m.thread)" } else { "COUNT(*)" };
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM messages m JOIN folders f ON f.id = m.folder
-         WHERE f.role = 'inbox' AND m.seen = 0 AND m.hidden = 0 AND (?1 = 0 OR m.category = 0)",
+        &format!(
+            "SELECT {count} FROM messages m JOIN folders f ON f.id = m.folder
+             WHERE f.role = 'inbox' AND m.seen = 0 AND m.hidden = 0 AND (?1 = 0 OR m.category = 0)"
+        ),
         [primary_only],
         |row| row.get(0),
     )?)
@@ -964,6 +1026,44 @@ pub fn location(conn: &Connection, message: i64) -> Result<Option<(i64, String, 
 pub fn set_seen(conn: &Connection, id: i64, seen: bool) -> Result<()> {
     conn.execute("UPDATE messages SET seen = ?2 WHERE id = ?1", params![id, seen])?;
     Ok(())
+}
+
+/// Marks messages read or unread here and queues the same for their servers, in one go. Messages
+/// already that way are left alone, and a read-or-unread change still waiting for the server is
+/// replaced rather than followed. Returns the messages that changed, so the change can be undone.
+pub fn mark_seen(conn: &mut Connection, ids: &[i64], seen: bool) -> Result<Vec<i64>> {
+    let tx = conn.transaction()?;
+    let mut changed = Vec::new();
+    {
+        let mut find = tx.prepare("SELECT account FROM messages WHERE id = ?1 AND seen != ?2 AND hidden = 0")?;
+        let mut drop_queued = tx.prepare("DELETE FROM ops WHERE message = ?1 AND op IN (?2, ?3)")?;
+        let [read, unread] = [Op::Seen(true), Op::Seen(false)].map(|op| serde_json::to_string(&op).unwrap_or_default());
+        for &id in ids {
+            let Some(account) = find.query_row(params![id, seen], |row| row.get::<_, String>(0)).optional()? else {
+                continue;
+            };
+            drop_queued.execute(params![id, read, unread])?;
+            set_seen(&tx, id, seen)?;
+            queue(&tx, &account, id, &Op::Seen(seen))?;
+            changed.push(id);
+        }
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// The unread messages a list shows, all of them rather than a page: what "Mark all as read" marks.
+pub fn unread_in_view(
+    conn: &Connection,
+    view: &View,
+    category: Option<Category>,
+    filter: Filter,
+    search: &str,
+    everywhere: bool,
+) -> Result<Vec<i64>> {
+    let filter = if filter == Filter::All { Filter::Unread } else { filter };
+    let found = list(conn, view, category, filter, search, everywhere, i64::MAX)?;
+    Ok(found.into_iter().filter(|summary| !summary.seen).map(|summary| summary.id).collect())
 }
 
 pub fn set_flagged(conn: &Connection, id: i64, flagged: bool) -> Result<()> {
@@ -1232,6 +1332,56 @@ mod tests {
         assert!(found(false).is_empty(), "this folder only");
         let all = list(&conn, &inboxes, None, Filter::All, "", true, 50).unwrap();
         assert_eq!(all.len(), 1, "without a search the view stays the inbox");
+    }
+
+    #[test]
+    fn marking_read_queues_one_change_per_message_and_reports_what_changed() {
+        let mut conn = prepare(Connection::open_in_memory().unwrap()).unwrap();
+        let inbox = upsert_folder(&conn, "a", "INBOX", "Inbox", Role::Inbox, None).unwrap();
+        let archive = upsert_folder(&conn, "a", "Archive", "Archive", Role::Archive, None).unwrap();
+        let tx = conn.transaction().unwrap();
+        message(&tx, inbox, 1, "One", 1_000);
+        message(&tx, inbox, 2, "Two", 2_000);
+        message(&tx, inbox, 3, "Three", 3_000);
+        message(&tx, archive, 1, "Elsewhere", 4_000);
+        tx.commit().unwrap();
+        let ops = |conn: &Connection| -> Vec<(i64, String)> {
+            pending_ops(conn, "a").unwrap().into_iter().map(|op| (op.message, format!("{:?}", op.op))).collect()
+        };
+
+        assert_eq!(mark_seen(&mut conn, &[1], true).unwrap(), [1]);
+        assert_eq!(mark_seen(&mut conn, &[1, 2], true).unwrap(), [2], "one already read is left alone");
+        assert_eq!(unread_in_inboxes(&conn, false, false).unwrap(), 1);
+        assert_eq!(mark_seen(&mut conn, &[1], false).unwrap(), [1]);
+        assert_eq!(
+            ops(&conn),
+            [(2, "Seen(true)".into()), (1, "Seen(false)".into())],
+            "the newer change replaces the older"
+        );
+
+        let all = unread_in_view(&conn, &View::Folder(inbox), None, Filter::All, "", false).unwrap();
+        assert_eq!(all, [3, 1], "every unread message in the folder, and nothing outside it");
+        hide(&conn, 3).unwrap();
+        assert!(mark_seen(&mut conn, &[3], true).unwrap().is_empty(), "nor one on its way out");
+    }
+
+    #[test]
+    fn previews_saved_as_html_are_turned_into_text() {
+        let mut conn = prepare(Connection::open_in_memory().unwrap()).unwrap();
+        let inbox = upsert_folder(&conn, "a", "INBOX", "Inbox", Role::Inbox, None).unwrap();
+        let tx = conn.transaction().unwrap();
+        message(&tx, inbox, 1, "Statement", 1_000);
+        tx.commit().unwrap();
+        let raw =
+            b"From: a@x.com\r\nContent-Type: text/plain\r\n\r\n<html><body><p>Your statement</p></body></html>\r\n";
+        conn.execute("INSERT INTO raw(message, data) VALUES (1, ?1)", [&raw[..]]).unwrap();
+        conn.execute("UPDATE messages SET snippet = '<html><body><p>Your statement' WHERE id = 1", []).unwrap();
+
+        assert_eq!(repair_html_previews(&mut conn).unwrap(), 1);
+        let snippet: String =
+            conn.query_row("SELECT snippet FROM messages WHERE id = 1", [], |row| row.get(0)).unwrap();
+        assert_eq!(snippet, "Your statement");
+        assert_eq!(repair_html_previews(&mut conn).unwrap(), 0, "nothing left to do the next time");
     }
 
     #[test]

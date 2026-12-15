@@ -22,7 +22,7 @@ use super::{parse, smtp};
 use crate::config::{Account, Settings};
 use crate::credentials::Vault;
 use crate::paths::Paths;
-use crate::store::{self, Category, Flags, Op, Role};
+use crate::store::{self, Category, Flags, Op, QueuedOp, Role};
 
 /// Bodies up to this size download in the background; bigger ones wait until opened.
 const AUTO_BODY_BYTES: i64 = 4 * 1024 * 1024;
@@ -39,6 +39,8 @@ const IDLE_RENEW: Duration = Duration::from_secs(9 * 60);
 /// The longest the main connection sits unused; an inbox check then keeps it alive.
 const KEEPALIVE: Duration = Duration::from_secs(4 * 60);
 const MAX_ATTEMPTS: i64 = 3;
+/// Messages marked read or unread in one command; keeps the command line well under what servers take.
+const SEEN_BATCH: usize = 500;
 
 pub enum Command {
     /// Something was queued: ops, or a message to send.
@@ -251,7 +253,8 @@ impl Worker {
                 self.sync_folders(&mut session, None).await?;
                 next_full = Instant::now() + self.sync_every;
             } else {
-                self.sync_folders(&mut session, Some(Role::Inbox)).await?;
+                // Sent too, so a reply sent from another device joins its conversation within minutes.
+                self.sync_folders(&mut session, Some(&[Role::Inbox, Role::Sent])).await?;
             }
             let more_bodies = self.fetch_bodies(&mut session).await?;
             let more_older = self.backfill(&mut session).await?;
@@ -343,11 +346,11 @@ impl Worker {
         Ok(())
     }
 
-    async fn sync_folders(&mut self, session: &mut Imap, only: Option<Role>) -> Result<()> {
+    async fn sync_folders(&mut self, session: &mut Imap, only: Option<&[Role]>) -> Result<()> {
         let mut folders: Vec<(i64, String, Role)> = store::folders(&self.db)?
             .into_iter()
             .filter(|folder| folder.account == self.account.id && folder.role.synced())
-            .filter(|folder| only.is_none_or(|role| folder.role == role))
+            .filter(|folder| only.is_none_or(|roles| roles.contains(&folder.role)))
             .map(|folder| (folder.id, folder.path, folder.role))
             .collect();
         // Sent first: who you write to and what you sent decide what's Primary in the inbox.
@@ -456,6 +459,7 @@ impl Worker {
             if !inserted {
                 continue;
             }
+            crate::conversations::assign_thread(&tx, id, &self.account.email)?;
             store::remember_contacts(&tx, std::slice::from_ref(&parsed.from), 1, false, parsed.date)?;
             if role == Role::Sent {
                 let recipients = [parsed.to.clone(), parsed.cc.clone()].concat();
@@ -622,27 +626,76 @@ impl Worker {
         if ops.is_empty() {
             return Ok(());
         }
-        for queued in ops {
+        let mut rest = ops.as_slice();
+        while let Some(queued) = rest.first() {
             let Some((folder, path, uid)) = store::location(&self.db, queued.message)? else {
                 store::finish_op(&self.db, queued.id)?;
+                rest = &rest[1..];
                 continue;
             };
+            if let Op::Seen(on) = queued.op {
+                rest = &rest[self.mark_seen_run(session, rest, on, &path).await?..];
+                continue;
+            }
             let result = self.apply(session, &queued.op, queued.message, folder, &path, uid).await;
             log::debug!("{}: {:?} on {path} uid {uid}: {result:?}", self.account.email, queued.op);
-            match result {
-                Ok(()) => store::finish_op(&self.db, queued.id)?,
+            let outcome = match result {
                 Err(err) if net::is_connection_error(&err) => return Err(err),
-                Err(err) => {
-                    log::warn!("{}: {:?} failed: {err:#}", self.account.email, queued.op);
-                    store::fail_op(&self.db, queued.id, &format!("{err:#}"))?;
-                    if queued.attempts + 1 >= MAX_ATTEMPTS {
-                        store::finish_op(&self.db, queued.id)?;
-                        store::unhide(&self.db, queued.message)?;
-                    }
-                }
-            }
+                other => other.map_err(|err| format!("{err:#}")),
+            };
+            self.settle(queued, outcome)?;
+            rest = &rest[1..];
         }
         self.changed();
+        Ok(())
+    }
+
+    /// Sends the run of read-or-unread changes at the head of `ops` that agree with the first and are
+    /// in its folder as one command, so marking a whole folder read is a few round trips, not hundreds.
+    /// Returns how many ops it dealt with.
+    async fn mark_seen_run(&mut self, session: &mut Imap, ops: &[QueuedOp], on: bool, path: &str) -> Result<usize> {
+        let mut batch = Vec::new();
+        let mut taken = 0;
+        for queued in ops {
+            if !matches!(queued.op, Op::Seen(next) if next == on) || batch.len() == SEEN_BATCH {
+                break;
+            }
+            let Some((_, here, uid)) = store::location(&self.db, queued.message)? else {
+                store::finish_op(&self.db, queued.id)?;
+                taken += 1;
+                continue;
+            };
+            if here != path {
+                break;
+            }
+            batch.push((queued, uid));
+            taken += 1;
+        }
+        let uids = batch.iter().map(|(_, uid)| uid.to_string()).collect::<Vec<_>>().join(",");
+        let result = match self.ensure_selected(session, path).await {
+            Ok(()) => self.store_flag(session, &uids, "\\Seen", on).await,
+            Err(err) => Err(err),
+        };
+        log::debug!("{}: Seen({on}) on {path} for {} messages: {result:?}", self.account.email, batch.len());
+        let outcome = match result {
+            Err(err) if net::is_connection_error(&err) => return Err(err),
+            other => other.map_err(|err| format!("{err:#}")),
+        };
+        for (queued, _) in batch {
+            self.settle(queued, outcome.clone())?;
+        }
+        Ok(taken)
+    }
+
+    /// Records how a queued change went: done, or failed and tried again later, up to a point.
+    fn settle(&self, queued: &QueuedOp, outcome: std::result::Result<(), String>) -> Result<()> {
+        let Err(error) = outcome else { return store::finish_op(&self.db, queued.id) };
+        log::warn!("{}: {:?} failed: {error}", self.account.email, queued.op);
+        store::fail_op(&self.db, queued.id, &error)?;
+        if queued.attempts + 1 >= MAX_ATTEMPTS {
+            store::finish_op(&self.db, queued.id)?;
+            store::unhide(&self.db, queued.message)?;
+        }
         Ok(())
     }
 
@@ -687,7 +740,14 @@ impl Worker {
         }
     }
 
-    async fn store_flag(&mut self, session: &mut Imap, uid: u32, flag: &str, on: bool) -> Result<()> {
+    /// Sets or clears a flag on one message, or on a comma-separated list of them.
+    async fn store_flag(
+        &mut self,
+        session: &mut Imap,
+        uid: impl std::fmt::Display,
+        flag: &str,
+        on: bool,
+    ) -> Result<()> {
         let sign = if on { '+' } else { '-' };
         // Run so the tagged reply is checked: a dead socket or a NO must not pass as done.
         session.run_command_and_check_ok(format!("UID STORE {uid} {sign}FLAGS.SILENT ({flag})")).await?;

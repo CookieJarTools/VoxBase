@@ -29,7 +29,7 @@ pub fn parse(raw: &[u8], fallback_date: i64) -> Parsed {
     let Some(message) = MessageParser::default().parse(raw) else {
         return Parsed { date: fallback_date, subject: "(unreadable message)".into(), ..Default::default() };
     };
-    let text = message.body_text(0).map(|text| text.into_owned()).unwrap_or_default();
+    let text = plain_text(&message);
     let has_attachments = message.attachments().any(is_real_attachment)
         || (text.is_empty() && content_type_is(&message, "multipart", "mixed"));
     Parsed {
@@ -48,6 +48,32 @@ pub fn parse(raw: &[u8], fallback_date: i64) -> Parsed {
         bulk: is_bulk(&message),
         important: is_important(&message),
     }
+}
+
+/// The message's words as plain text, for the list's preview and for search: its own text part, or
+/// its HTML turned into text. Some senders put HTML in the text part, which gets the same treatment,
+/// so a preview never reads `<html xmlns=…`.
+fn plain_text(message: &Message) -> String {
+    let text = message.text_bodies().find_map(|part| match &part.body {
+        PartType::Text(text) => Some(text.as_ref()),
+        _ => None,
+    });
+    if let Some(text) = text.filter(|text| !looks_like_html(text)) {
+        return text.to_owned();
+    }
+    let html = message.html_bodies().find_map(|part| match &part.body {
+        PartType::Html(html) => Some(html.as_ref()),
+        _ => None,
+    });
+    html.or(text).map(crate::html::to_words).unwrap_or_default()
+}
+
+/// Text that is really a web page: it opens with a tag or a comment and closes at least one tag.
+fn looks_like_html(text: &str) -> bool {
+    let start = text.trim_start();
+    let head: String = start.chars().take(2048).collect::<String>().to_ascii_lowercase();
+    head.starts_with('<')
+        && (head.contains("</") || head.contains("/>") || head.starts_with("<!--") || head.starts_with("<!doctype"))
 }
 
 /// The marks bulk senders leave: the headers mailing-list software and email services add, and
@@ -254,6 +280,22 @@ mod tests {
         assert!(person.important);
         let robot = parse(b"From: GitHub <notifications@github.com>\r\nSubject: PR\r\n\r\nHi\r\n", 0);
         assert!(robot.bulk);
+    }
+
+    #[test]
+    fn previews_are_text_even_when_the_sender_sent_html() {
+        let only_html = parse(
+            b"From: a@x.com\r\nContent-Type: text/html\r\n\r\n<!--[if mso]><table><tr><td><![endif]--><script>x()</script><p>Your <b>statement</b> is ready</p>\r\n",
+            0,
+        );
+        assert_eq!(only_html.snippet, "Your statement is ready");
+        let html_as_text = parse(
+            b"From: a@x.com\r\nContent-Type: text/plain\r\n\r\n<html xmlns:o=\"urn:x\"><body><p>Your latest statement</p></body></html>\r\n",
+            0,
+        );
+        assert_eq!(html_as_text.snippet, "Your latest statement");
+        let plain = parse(b"From: a@x.com\r\nContent-Type: text/plain\r\n\r\n<3 thanks for lunch\r\n", 0);
+        assert_eq!(plain.snippet, "<3 thanks for lunch", "a plain message that starts with < stays as written");
     }
 
     #[test]

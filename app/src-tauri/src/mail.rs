@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use voxbase_mail::config::{self, Account, Auth, Server, Settings};
+use voxbase_mail::conversations::{self, Conversation, Me};
 use voxbase_mail::credentials::Vault;
 use voxbase_mail::hub::{self, Hub};
 use voxbase_mail::mail::compose::{self, Draft, DraftAttachment};
@@ -45,7 +46,12 @@ impl State {
         if paths.shared().is_some() {
             seed(&paths.database(), paths::postie_database().as_deref());
         }
-        let db = store::open(&paths.database()).context("the mail store couldn't be opened")?;
+        let mut db = store::open(&paths.database()).context("the mail store couldn't be opened")?;
+        match store::repair_html_previews(&mut db) {
+            Ok(0) => {}
+            Ok(fixed) => eprintln!("mail: turned {fixed} HTML previews into text"),
+            Err(err) => eprintln!("mail: couldn't repair HTML previews: {err:#}"),
+        }
         let vault = Arc::new(Vault::new(paths.clone()));
         // The hub's thread reads sync states through a connection of its own.
         let status_db = Mutex::new(store::open(&paths.database())?);
@@ -184,6 +190,24 @@ struct ListArgs {
     everywhere: bool,
     #[serde(default)]
     limit: Option<i64>,
+    /// One row per conversation rather than per message.
+    #[serde(default)]
+    conversations: bool,
+}
+
+/// The message or messages a change is for: one `id`, or `ids` for a conversation or a selection.
+#[derive(Deserialize)]
+struct Targets {
+    #[serde(default)]
+    id: Option<i64>,
+    #[serde(default)]
+    ids: Vec<i64>,
+}
+
+impl Targets {
+    fn all(self) -> Vec<i64> {
+        self.id.into_iter().chain(self.ids).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -194,13 +218,15 @@ struct SeenArgs {
 
 #[derive(Deserialize)]
 struct FlagArgs {
-    id: i64,
+    #[serde(flatten)]
+    targets: Targets,
     flagged: bool,
 }
 
 #[derive(Deserialize)]
 struct MoveArgs {
-    id: i64,
+    #[serde(flatten)]
+    targets: Targets,
     folder: i64,
 }
 
@@ -302,36 +328,29 @@ struct TrustArgs {
 
 pub fn dispatch(ctx: &Arc<Ctx>, state: &State, command: &str, value: Value) -> Result<Value> {
     match command {
-        "snapshot" => snapshot(state),
+        "snapshot" => snapshot(state, value.get("conversations").and_then(Value::as_bool).unwrap_or(false)),
         "list" => list(state, args(value)?),
         "open" => open(state, args::<Id>(value)?.id),
+        "thread" => thread(state, args::<Id>(value)?.id),
         "image" => image(state, args(value)?),
 
         "markSeen" => {
             let SeenArgs { ids, seen } = args(value)?;
-            for id in ids {
-                queue(state, id, Op::Seen(seen))?;
-            }
-            changed(state)
+            let marked = store::mark_seen(&mut state.db(), &ids, seen)?;
+            changed(state)?;
+            reply(json!({ "ids": marked }))
         }
+        "markAllSeen" => mark_all_seen(state, args(value)?),
         "flag" => {
-            let FlagArgs { id, flagged } = args(value)?;
-            queue(state, id, Op::Flagged(flagged))?;
-            changed(state)
+            let FlagArgs { targets, flagged } = args(value)?;
+            queue_all(state, targets.all(), Op::Flagged(flagged))
         }
-        "archive" => {
-            queue(state, args::<Id>(value)?.id, Op::Archive)?;
-            changed(state)
-        }
-        "delete" => {
-            queue(state, args::<Id>(value)?.id, Op::Delete)?;
-            changed(state)
-        }
-        "junk" => junk(state, args::<Id>(value)?.id),
+        "archive" => queue_all(state, args::<Targets>(value)?.all(), Op::Archive),
+        "delete" => queue_all(state, args::<Targets>(value)?.all(), Op::Delete),
+        "junk" => junk(state, args::<Targets>(value)?.all()),
         "move" => {
-            let MoveArgs { id, folder } = args(value)?;
-            queue(state, id, Op::Move { to: folder })?;
-            changed(state)
+            let MoveArgs { targets, folder } = args(value)?;
+            queue_all(state, targets.all(), Op::Move { to: folder })
         }
         "setCategory" => set_category(state, args(value)?),
         "sync" => {
@@ -391,10 +410,15 @@ fn settings(state: &State) -> Settings {
     state.hub.settings()
 }
 
-fn snapshot(state: &State) -> Result<Value> {
+/// Your own address in each account, to tell your messages in a conversation from everyone else's.
+fn me(settings: &Settings) -> Me {
+    settings.accounts.iter().map(|account| (account.id.clone(), account.email.clone())).collect()
+}
+
+fn snapshot(state: &State, by_thread: bool) -> Result<Value> {
     let settings = settings(state);
     let db = state.db();
-    let folders: Vec<Value> = store::folders(&db)?
+    let folders: Vec<Value> = store::folder_counts(&db, by_thread)?
         .iter()
         .map(|folder| {
             let mut value = serde_json::to_value(folder)?;
@@ -422,22 +446,82 @@ fn snapshot(state: &State) -> Result<Value> {
         "statuses": store::statuses(&db)?,
         "outbox": store::outbox(&db)?,
         "drafts": drafts,
-        "unread": store::unread_in_inboxes(&db, settings.split_inbox)?,
+        "unread": store::unread_in_inboxes(&db, settings.split_inbox, by_thread)?,
         "microsoft": oauth::available(),
         "shared": shared,
         "data_dir": state.paths.root(),
     })))
 }
 
-fn list(state: &State, args: ListArgs) -> Result<Value> {
-    let view = match args.view {
+fn view_of(args: ViewArgs) -> View {
+    match args {
         ViewArgs::Folder { id } => View::Folder(id),
         ViewArgs::Unified { role } => View::Unified(role),
         ViewArgs::Flagged => View::Flagged,
-    };
+    }
+}
+
+fn list(state: &State, args: ListArgs) -> Result<Value> {
+    let view = view_of(args.view);
     let limit = args.limit.unwrap_or(400).clamp(1, 20_000);
-    let found = store::list(&state.db(), &view, args.category, args.filter, &args.search, args.everywhere, limit)?;
+    if !args.conversations {
+        let found = store::list(&state.db(), &view, args.category, args.filter, &args.search, args.everywhere, limit)?;
+        return to_window(found.into_iter().map(Conversation::single).collect::<Vec<_>>());
+    }
+    let me = me(&state.hub.settings());
+    let mut db = state.db();
+    // Mail saved before conversations existed, the first time only.
+    let placed = conversations::thread_unthreaded(&mut db, &me)?;
+    if placed > 0 {
+        eprintln!("mail: put {placed} messages into conversations");
+    }
+    let found = conversations::list_conversations(
+        &db,
+        &view,
+        args.category,
+        args.filter,
+        &args.search,
+        args.everywhere,
+        limit,
+        &me,
+    )?;
     to_window(found)
+}
+
+/// The conversation a message is in, oldest first, with what is still in the outbox for it at the end.
+fn thread(state: &State, id: i64) -> Result<Value> {
+    let me = me(&state.hub.settings());
+    let db = state.db();
+    let messages = conversations::thread_messages(&db, id, &me)?;
+    let ids: Vec<i64> = messages.iter().map(|message| message.summary.id).collect();
+    let sending: Vec<Value> = store::outbox(&db)?
+        .into_iter()
+        .filter(|outgoing| outgoing.replying_to.is_some_and(|to| ids.contains(&to)))
+        .map(|outgoing| {
+            let parsed = parse::parse(&outgoing.raw, outgoing.send_after);
+            json!({
+                "id": outgoing.id,
+                "subject": outgoing.subject,
+                "recipients": outgoing.recipients,
+                "send_after": outgoing.send_after,
+                "state": outgoing.state,
+                "snippet": parsed.snippet,
+            })
+        })
+        .collect();
+    Ok(camel(json!({ "messages": messages, "sending": sending })))
+}
+
+/// Marks read every unread message the list shows, not only the page of it in the window.
+fn mark_all_seen(state: &State, args: ListArgs) -> Result<Value> {
+    let marked = {
+        let mut db = state.db();
+        let ids =
+            store::unread_in_view(&db, &view_of(args.view), args.category, args.filter, &args.search, args.everywhere)?;
+        store::mark_seen(&mut db, &ids, true)?
+    };
+    changed(state)?;
+    reply(json!({ "ids": marked }))
 }
 
 /// Marks a message changed here at once and queues the same change for its server.
@@ -536,14 +620,24 @@ fn image(state: &State, args: PartArgs) -> Result<Value> {
     reply(json!({ "url": html::fetch_image(url)? }))
 }
 
-fn junk(state: &State, id: i64) -> Result<Value> {
-    let folder = {
-        let db = state.db();
-        let Some(detail) = store::detail(&db, id)? else { return done() };
-        store::folder_by_role(&db, &detail.summary.account, Role::Junk)?
-    };
-    let Some((folder, _)) = folder else { bail!("This account has no Junk folder.") };
-    queue(state, id, Op::Move { to: folder })?;
+fn junk(state: &State, ids: Vec<i64>) -> Result<Value> {
+    for id in ids {
+        let folder = {
+            let db = state.db();
+            let Some(detail) = store::detail(&db, id)? else { continue };
+            store::folder_by_role(&db, &detail.summary.account, Role::Junk)?
+        };
+        let Some((folder, _)) = folder else { bail!("This account has no Junk folder.") };
+        queue(state, id, Op::Move { to: folder })?;
+    }
+    changed(state)
+}
+
+/// Queues the same change for each message, then tells the workers and the window once.
+fn queue_all(state: &State, ids: Vec<i64>, op: Op) -> Result<Value> {
+    for id in ids {
+        queue(state, id, op.clone())?;
+    }
     changed(state)
 }
 

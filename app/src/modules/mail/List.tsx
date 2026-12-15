@@ -4,9 +4,9 @@ import { useShallow } from 'zustand/react/shallow'
 import { hueOf } from '../../lib/format'
 import { Icon } from '../../shell/Icon'
 import { confirm, menuAt, useShell, type MenuEntry } from '../../shell/store'
-import { initial, shortDate, thousands } from './format'
-import { accountLabel, downloadScope, inboxSplit, navTitle, senderOf, useMail } from './store'
-import type { Filter, Summary } from './types'
+import { daysSince, firstName, initial, shortDate, thousands } from './format'
+import { accountLabel, downloadScope, inboxSplit, navTitle, senderOf, useMail, viewUnread } from './store'
+import type { Conversation, Filter, Summary } from './types'
 
 const ROW = 60
 const OPERATORS = 'Narrow a search with from:ann  to:bob  subject:invoice  is:unread  is:flagged  has:attachment'
@@ -52,10 +52,22 @@ export function messageMenu(message: Summary, at: { x: number; y: number }): Men
   return menu
 }
 
+/** What can be done with the ticked messages together. */
+function pickedMenu(count: number): MenuEntry[] {
+  const store = useMail.getState()
+  return [
+    { label: `Mark ${count} as read`, icon: 'check', run: () => store.seenTargets(true) },
+    { label: `Mark ${count} as unread`, icon: 'mail', run: () => store.seenTargets(false) },
+    'divider',
+    { label: 'Clear selection', icon: 'close', run: () => store.clearPicked() }
+  ]
+}
+
 export function openMessageMenu(event: MouseEvent, message: Summary) {
   const rect = event.currentTarget.getBoundingClientRect()
   const at = event.type === 'contextmenu' ? { x: event.clientX, y: event.clientY } : { x: rect.right, y: rect.bottom + 4 }
-  menuAt(event, messageMenu(message, at))
+  const picked = useMail.getState().picked
+  menuAt(event, picked.length > 1 && picked.includes(message.id) ? pickedMenu(picked.length) : messageMenu(message, at))
 }
 
 export function ListPane() {
@@ -67,6 +79,9 @@ export function ListPane() {
   const search = useMail((s) => s.search)
   const everywhere = useMail((s) => s.everywhere)
   const count = useMail((s) => s.messages.length)
+  const unread = useMail(viewUnread)
+  const anyUnread = useMail((s) => s.messages.some((message) => !message.seen))
+  const picked = useMail((s) => s.picked.length)
   const busy = useMail((s) => s.statuses.some((status) => status.state === 'syncing' || status.state === 'connecting'))
   const store = useMail.getState()
   const mailbox = nav.kind !== 'drafts' && nav.kind !== 'outbox'
@@ -76,9 +91,14 @@ export function ListPane() {
       <div className="bar">
         <div className="bar-title">
           {title}
-          {mailbox && count > 0 && <small>{thousands(count)}</small>}
+          {mailbox && (search.trim() ? count > 0 && <small>{thousands(count)} found</small> : unread !== null && unread > 0 && <small>{thousands(unread)} unread</small>)}
         </div>
         <div className="bar-spacer" />
+        {mailbox && (
+          <button className="icon-btn" title="Mark all as read (Shift+A)" disabled={!anyUnread && !unread} onClick={() => void store.markAllRead()}>
+            <Icon name="check" size={16} />
+          </button>
+        )}
         <button className="icon-btn" title="Check for new mail (F5)" onClick={() => store.sync()}>
           <Icon name="refresh" size={16} className={busy ? 'mail-spin' : ''} />
         </button>
@@ -109,7 +129,28 @@ export function ListPane() {
               </button>
             )}
           </label>
-          {search.trim() ? (
+          {picked > 0 ? (
+            <div className="mail-picked" role="toolbar" aria-label="Selected messages">
+              <span className="mail-picked-count">{picked} selected</span>
+              <button className="btn btn-ghost btn-sm" title="Mark as read (Shift+I)" onClick={() => store.seenTargets(true)}>
+                <Icon name="check" size={14} />
+                Read
+              </button>
+              <button className="btn btn-ghost btn-sm" title="Mark as unread (Shift+U)" onClick={() => store.seenTargets(false)}>
+                <Icon name="mail" size={14} />
+                Unread
+              </button>
+              <div className="bar-spacer" />
+              {picked < count && (
+                <button className="btn btn-ghost btn-sm" title="Select every message loaded in the list" onClick={() => store.pickAll()}>
+                  Select all {thousands(count)}
+                </button>
+              )}
+              <button className="icon-btn" title="Clear selection (Esc)" onClick={() => store.clearPicked()}>
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          ) : search.trim() ? (
             <div className="segmented" role="tablist" aria-label="Where to search">
               <button className={everywhere ? 'on' : ''} onClick={() => store.setEverywhere(true)}>
                 Everywhere
@@ -130,13 +171,15 @@ export function ListPane() {
               </div>
             )
           )}
-          <div className="mail-filters" role="tablist" aria-label="Filter">
-            {FILTERS.map(([id, label]) => (
-              <button key={id} className={`mail-filter ${filter === id ? 'on' : ''}`} onClick={() => store.setFilter(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          {picked === 0 && (
+            <div className="mail-filters" role="tablist" aria-label="Filter">
+              {FILTERS.map(([id, label]) => (
+                <button key={id} className={`mail-filter ${filter === id ? 'on' : ''}`} onClick={() => store.setFilter(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {nav.kind === 'drafts' ? <Drafts /> : nav.kind === 'outbox' ? <Outbox /> : <Messages />}
@@ -147,6 +190,7 @@ export function ListPane() {
 function Messages() {
   const messages = useMail((s) => s.messages)
   const selected = useMail((s) => s.selected)
+  const picked = useMail((s) => s.picked)
   const limit = useMail((s) => s.limit)
   const loaded = useMail((s) => s.loaded)
   const scroller = useRef<HTMLDivElement>(null)
@@ -170,7 +214,13 @@ function Messages() {
     <div className="scroll" ref={scroller} role="list">
       <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
         {virtual.getVirtualItems().map((item) => (
-          <Row key={messages[item.index].id} message={messages[item.index]} top={item.start} selected={messages[item.index].id === selected} />
+          <Row
+            key={messages[item.index].id}
+            message={messages[item.index]}
+            top={item.start}
+            selected={messages[item.index].id === selected}
+            picked={picked.includes(messages[item.index].id)}
+          />
         ))}
       </div>
       {messages.length >= limit && (
@@ -185,11 +235,49 @@ function Messages() {
   )
 }
 
-function Row({ message, top, selected }: { message: Summary; top: number; selected: boolean }) {
+/** A conversation still waiting on someone else this many days after you wrote is marked as such. */
+const AWAITING_DAYS = 3
+
+/** Who is in a conversation, as Gmail has it: "Ann, You, Tom" and how many messages, your name picked out. */
+function Senders({ row }: { row: Conversation }) {
+  if (row.count <= 1 && !row.people.some(([, , me]) => me)) return <>{senderOf(row)}</>
+  const people = row.people.length === 1 ? row.people : row.people.map(([name, address, me]) => [firstName(name, address), address, me] as const)
+  // A long list keeps the first and the last two.
+  const shown = people.length > 3 ? [people[0], null, ...people.slice(-2)] : people
+  return (
+    <>
+      {shown.map((person, at) => (
+        <span key={at}>
+          {at > 0 && ', '}
+          {person === null ? '…' : person[2] ? <span className="mail-you">You</span> : person[0] || person[1]}
+        </span>
+      ))}
+      {row.count > 1 && <span className="mail-row-count">{row.count}</span>}
+    </>
+  )
+}
+
+/** The newest message's words, said to be yours, or whose when several people are writing. */
+function preview(row: Conversation) {
+  if (row.lastFromMe) {
+    return (
+      <>
+        <span className="mail-you">You:</span> {row.snippet}
+      </>
+    )
+  }
+  const others = row.people.filter(([, , me]) => !me).length
+  if (others > 1) return `${firstName(...row.latestFrom)}: ${row.snippet}`
+  return row.snippet
+}
+
+function Row({ message, top, selected, picked }: { message: Conversation; top: number; selected: boolean; picked: boolean }) {
   const store = useMail.getState()
   const many = useMail((s) => s.settings.accounts.length > 1 && s.nav.kind !== 'folder')
   const account = useMail((s) => (many ? s.settings.accounts.find((entry) => entry.id === message.account) : undefined))
   const sender = senderOf(message)
+  const waiting = message.lastFromMe && message.count > 1 ? daysSince(message.date) : 0
+  const replyTitle = message.yourReply ? `You replied ${shortDate(message.yourReply.date)}: ${message.yourReply.snippet}` : 'You replied'
   const stop = (run: () => void) => (event: MouseEvent) => {
     event.stopPropagation()
     run()
@@ -198,21 +286,53 @@ function Row({ message, top, selected }: { message: Summary; top: number; select
     <div
       role="listitem"
       data-mail={message.id}
-      className={`mail-row ${selected ? 'selected' : ''} ${message.seen ? '' : 'unread'}`}
+      aria-selected={picked || undefined}
+      className={`mail-row ${selected ? 'selected' : ''} ${picked ? 'picked' : ''} ${message.seen ? '' : 'unread'}`}
       style={{ transform: `translateY(${top}px)` }}
-      onClick={() => void store.select(message.id)}
+      onClick={(event) => {
+        // Ctrl or Cmd ticks one more, Shift ticks a run, as in a file manager.
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
+          // The open message is part of what Ctrl starts ticking, as the selected file is in a file manager.
+          const { picked, selected } = useMail.getState()
+          if (!event.shiftKey && picked.length === 0 && selected !== null && selected !== message.id) store.pick(selected)
+          return store.pick(message.id, event.shiftKey)
+        }
+        if (useMail.getState().picked.length > 0) return store.pick(message.id)
+        void store.select(message.id)
+      }}
       onContextMenu={(event) => openMessageMenu(event, message)}
     >
       <span className="mail-unread-dot" aria-label={message.seen ? undefined : 'Unread'} />
-      <span className="avatar mail-avatar" style={{ ['--h' as string]: hueOf(message.fromAddr || sender) }}>
-        {initial(sender)}
-      </span>
+      <button
+        className="avatar mail-avatar"
+        style={{ ['--h' as string]: hueOf(message.fromAddr || sender) }}
+        title={picked ? 'Untick (X)' : 'Tick to act on several (X)'}
+        aria-pressed={picked}
+        onClick={(event) => {
+          event.stopPropagation()
+          store.pick(message.id, event.shiftKey)
+        }}
+      >
+        <span className="mail-avatar-letter">{initial(sender)}</span>
+        <Icon name="check" size={14} className="mail-avatar-tick" />
+      </button>
       <div className="mail-row-main">
         <div className="mail-row-top">
-          <span className="mail-row-from">{sender}</span>
+          <span className="mail-row-from">
+            <Senders row={message} />
+          </span>
           {account && <span className="mail-row-account">{accountLabel(account)}</span>}
           <span className="mail-row-marks">
-            {message.answered && <Icon name="reply" size={12} />}
+            {waiting >= AWAITING_DAYS && (
+              <span className="chip chip-warn mail-awaiting" title="Your message is the latest and nobody has answered yet">
+                Awaiting reply · {waiting}d
+              </span>
+            )}
+            {message.answered && (
+              <span className={message.lastFromMe ? 'mail-you' : ''} title={replyTitle} aria-label="You replied">
+                <Icon name="reply" size={12} />
+              </span>
+            )}
             {message.attachments && <Icon name="paperclip" size={12} />}
             {message.flagged && <Icon name="flag" size={12} filled className="mail-flagged" />}
           </span>
@@ -220,7 +340,7 @@ function Row({ message, top, selected }: { message: Summary; top: number; select
         </div>
         <div className="mail-row-sub">
           <span className="mail-row-subject">{message.subject || '(no subject)'}</span>
-          <span className="mail-row-snippet">{message.snippet}</span>
+          <span className="mail-row-snippet">{preview(message)}</span>
         </div>
       </div>
       <div className="mail-row-actions">

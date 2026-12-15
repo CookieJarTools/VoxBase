@@ -69,6 +69,7 @@ function statusText(account: Account, status: Status | undefined): { text: strin
 
 export function SettingsScreen() {
   const settings = useMail((s) => s.settings)
+  const conversations = useMail((s) => s.conversations)
   const statuses = useMail((s) => s.statuses)
   const shared = useMail((s) => s.shared)
   const dataDir = useMail((s) => s.dataDir)
@@ -199,6 +200,12 @@ export function SettingsScreen() {
         </Section>
 
         <Section title="Reading and sending">
+          <Toggle
+            title="Group messages into conversations"
+            note="One row per conversation, with your sent replies in it, so you can see what you've answered. Kept on this computer only."
+            value={conversations}
+            onChange={(on) => useMail.getState().setConversations(on)}
+          />
           <Toggle title="Mark as read when opened" note="Otherwise messages stay unread until you mark them." value={settings.markReadOnOpen} onChange={(markReadOnOpen) => save({ markReadOnOpen })} />
           <Toggle title="Monospace message text" note="Show the text of every message, and what you write, in a fixed-width font." value={settings.monospaceBodies} onChange={(monospaceBodies) => save({ monospaceBodies })} />
           <Choice

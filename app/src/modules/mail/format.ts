@@ -27,3 +27,14 @@ export function initial(name: string): string {
 }
 
 export const thousands = (count: number) => count.toLocaleString()
+
+/** What to call someone in a list of several: the first name, or the part of the address before the @. "Smith, Ann" is Ann. */
+export function firstName(name: string, address: string): string {
+  const trimmed = name.trim()
+  if (!trimmed || trimmed.includes('@')) return address.split('@')[0] || address
+  if (trimmed.includes(', ')) return trimmed.split(', ')[1].split(/\s+/)[0] || trimmed
+  return trimmed.split(/\s+/)[0]
+}
+
+/** Days since a time in seconds, rounded down. */
+export const daysSince = (seconds: number, now = Date.now()) => Math.floor((now / 1000 - seconds) / 86_400)

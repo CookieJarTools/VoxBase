@@ -3,6 +3,7 @@
 //! through [`hub::Hub`] and reads the store directly.
 
 pub mod config;
+pub mod conversations;
 pub mod credentials;
 pub mod html;
 pub mod hub;

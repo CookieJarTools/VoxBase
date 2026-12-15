@@ -74,6 +74,43 @@ export interface Summary {
   category: Category
 }
 
+/** One row of the list: a conversation, or a single message when grouping is off. */
+export interface Conversation extends Summary {
+  thread: number
+  /** Its messages in the folder shown: what read, flag, archive and delete act on. */
+  ids: number[]
+  count: number
+  /** Who wrote, in the order they first did: name, address, and whether it was you. */
+  people: [string, string, boolean][]
+  lastFromMe: boolean
+  /** You wrote after the last message you received. */
+  replied: boolean
+  yourReply: { id: number; date: number; snippet: string } | null
+  latestFrom: Person
+}
+
+/** One message of the conversation open in the reading pane. */
+export interface ThreadMessage extends Summary {
+  fromMe: boolean
+  /** The folder it is in, such as `sent`. */
+  role: Role
+}
+
+/** A reply still in the outbox, shown at the end of its conversation. */
+export interface Sending {
+  id: number
+  subject: string
+  recipients: string[]
+  sendAfter: number
+  state: Outgoing['state']
+  snippet: string
+}
+
+export interface Thread {
+  messages: ThreadMessage[]
+  sending: Sending[]
+}
+
 export interface Detail extends Summary {
   cc: Person[]
   replyTo: Person[]

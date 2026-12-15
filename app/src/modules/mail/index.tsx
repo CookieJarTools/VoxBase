@@ -14,6 +14,8 @@ function focusSearch() {
   setTimeout(() => document.querySelector<HTMLInputElement>('[data-mail-search]')?.focus())
 }
 
+const READ_KEYS: Record<string, boolean | undefined> = { u: undefined, I: true, U: false }
+
 /** Postie's shortcuts. The shell only calls this while no text field has focus. */
 function onKey(event: KeyboardEvent): boolean {
   const store = useMail.getState()
@@ -41,9 +43,21 @@ function onKey(event: KeyboardEvent): boolean {
       focusSearch()
       return true
     case 'Escape':
+      if (store.picked.length > 0) {
+        store.clearPicked()
+        return true
+      }
       if (!store.search) return false
       store.setSearch('')
       return true
+    case 'A':
+      void store.markAllRead()
+      return true
+  }
+  // Read or unread: the ticked messages, or else the open one. U turns them over; Shift+I and Shift+U set them.
+  if (event.key in READ_KEYS && (id !== null || store.picked.length > 0)) {
+    store.seenTargets(READ_KEYS[event.key])
+    return true
   }
   if (id === null) return false
   switch (event.key) {
@@ -67,8 +81,8 @@ function onKey(event: KeyboardEvent): boolean {
     case 's':
       if (open) store.flag(id, !open.flagged)
       return true
-    case 'u':
-      if (open) store.seen([id], !open.seen)
+    case 'x':
+      store.pick(id)
       return true
   }
   return false
@@ -79,6 +93,14 @@ function commands(): PaletteCommand[] {
   const store = useMail.getState()
   const list: PaletteCommand[] = []
   const open = store.screen === 'mail' ? store.opened?.detail : undefined
+  const picked = store.picked.length
+  if (store.screen === 'mail' && picked > 0) {
+    list.push(
+      { label: `Mark ${picked} selected as read`, hint: 'Shift+I', icon: 'check', run: () => store.seenTargets(true) },
+      { label: `Mark ${picked} selected as unread`, hint: 'Shift+U', icon: 'mail', run: () => store.seenTargets(false) },
+      { label: 'Clear selection', hint: 'Esc', icon: 'close', run: () => store.clearPicked() }
+    )
+  }
   if (open) {
     const id = open.id
     const target = open.category === 'Primary' ? 'Other' : 'Primary'
@@ -98,7 +120,7 @@ function commands(): PaletteCommand[] {
     { label: 'Write a message', hint: 'C', icon: 'edit', run: () => void store.compose() },
     { label: 'Search mail', hint: '/', icon: 'search', run: focusSearch },
     { label: 'Check for new mail', hint: 'F5', icon: 'refresh', run: () => store.sync() },
-    { label: 'Mark all as read', icon: 'check', run: () => store.markAllRead() },
+    { label: 'Mark all as read', hint: 'Shift+A', icon: 'check', run: () => void store.markAllRead() },
     { label: 'Go to All inboxes', icon: 'inbox', run: () => store.navigate({ kind: 'unified' }) },
     { label: 'Go to Flagged', icon: 'flag', run: () => store.navigate({ kind: 'flagged' }) }
   )
