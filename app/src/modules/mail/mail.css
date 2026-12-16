@@ -1089,3 +1089,243 @@ button.mail-attachment-name:hover {
   padding: 0 var(--sp-4) var(--sp-2);
   border-bottom: 1px solid var(--line-faint);
 }
+
+/* ---------- Following a reply chain ---------- */
+
+.mail-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mail-stepper-count {
+  min-width: 52px;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-from-head {
+  cursor: pointer;
+}
+
+.mail-open.focused {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.mail-open > .mail-body {
+  padding-top: var(--sp-3);
+}
+
+.mail-answering {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-sm);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.mail-answering:hover {
+  text-decoration: underline;
+}
+
+.mail-folds {
+  display: grid;
+  gap: var(--sp-2);
+  max-width: 76ch;
+  margin-top: var(--sp-2);
+}
+
+.mail-fold-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: var(--raised);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-dim);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mail-fold-row:hover {
+  color: var(--text);
+}
+
+.mail-fold-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--text-faint);
+}
+
+/* ---------- The card beside a conversation in the list ---------- */
+
+.mail-rowcard {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: 10px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-pop);
+  cursor: pointer;
+}
+
+.mail-rowcard-head {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.mail-rowcard-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.mail-rowcard-meta,
+.mail-rowcard-date,
+.mail-rowcard-gap,
+.mail-rowcard-foot {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-rowcard-meta {
+  font-size: var(--text-sm);
+}
+
+.mail-rowcard-wait {
+  display: flex;
+  justify-content: center;
+  padding: var(--sp-2);
+  color: var(--text-faint);
+}
+
+.mail-rowcard-turn {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text-dim);
+  font-size: var(--text-sm);
+}
+
+/* Someone wrote back to you and it's your turn. */
+.mail-rowcard-turn.owed {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.mail-rowcard-turn.yours {
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.mail-rowcard-list {
+  display: grid;
+  gap: var(--sp-1);
+}
+
+.mail-rowcard-gap {
+  padding: 0 0 4px 29px;
+}
+
+.mail-rowcard-message {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+
+.mail-rowcard-avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 10px;
+}
+
+.mail-rowcard-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.mail-rowcard-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mail-rowcard-from {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mail-rowcard-from.mail-you {
+  color: var(--accent-text);
+}
+
+.mail-rowcard-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.mail-rowcard-date {
+  margin-left: auto;
+}
+
+.mail-rowcard-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+
+.mail-rowcard-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line);
+}
+
+.mail-rowcard-files {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-rowcard-earlier {
+  flex: none;
+  margin-left: auto;
+}

@@ -4,7 +4,9 @@ import { useShallow } from 'zustand/react/shallow'
 import { hueOf } from '../../lib/format'
 import { Icon } from '../../shell/Icon'
 import { confirm, menuAt, useShell, type MenuEntry } from '../../shell/store'
-import { daysSince, firstName, initial, shortDate, thousands } from './format'
+import { firstName, initial, shortDate, thousands } from './format'
+import { awaitingDays } from './replies'
+import { RowCard, rowHover } from './RowCard'
 import { accountLabel, downloadScope, inboxSplit, navTitle, senderOf, useMail, viewUnread } from './store'
 import type { Conversation, Filter, Summary } from './types'
 
@@ -211,7 +213,8 @@ function Messages() {
     )
   }
   return (
-    <div className="scroll" ref={scroller} role="list">
+    <div className="scroll" ref={scroller} role="list" onScroll={() => rowHover.close()}>
+      <RowCard />
       <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
         {virtual.getVirtualItems().map((item) => (
           <Row
@@ -235,8 +238,6 @@ function Messages() {
   )
 }
 
-/** A conversation still waiting on someone else this many days after you wrote is marked as such. */
-const AWAITING_DAYS = 3
 
 /** Who is in a conversation, as Gmail has it: "Ann, You, Tom" and how many messages, your name picked out. */
 function Senders({ row }: { row: Conversation }) {
@@ -276,8 +277,7 @@ function Row({ message, top, selected, picked }: { message: Conversation; top: n
   const many = useMail((s) => s.settings.accounts.length > 1 && s.nav.kind !== 'folder')
   const account = useMail((s) => (many ? s.settings.accounts.find((entry) => entry.id === message.account) : undefined))
   const sender = senderOf(message)
-  const waiting = message.lastFromMe && message.count > 1 ? daysSince(message.date) : 0
-  const replyTitle = message.yourReply ? `You replied ${shortDate(message.yourReply.date)}: ${message.yourReply.snippet}` : 'You replied'
+  const waiting = awaitingDays(message)
   const stop = (run: () => void) => (event: MouseEvent) => {
     event.stopPropagation()
     run()
@@ -289,7 +289,10 @@ function Row({ message, top, selected, picked }: { message: Conversation; top: n
       aria-selected={picked || undefined}
       className={`mail-row ${selected ? 'selected' : ''} ${picked ? 'picked' : ''} ${message.seen ? '' : 'unread'}`}
       style={{ transform: `translateY(${top}px)` }}
+      onMouseEnter={(event) => rowHover.enter(message, event.currentTarget)}
+      onMouseLeave={() => rowHover.leave()}
       onClick={(event) => {
+        rowHover.close()
         // Ctrl or Cmd ticks one more, Shift ticks a run, as in a file manager.
         if (event.ctrlKey || event.metaKey || event.shiftKey) {
           // The open message is part of what Ctrl starts ticking, as the selected file is in a file manager.
@@ -300,7 +303,10 @@ function Row({ message, top, selected, picked }: { message: Conversation; top: n
         if (useMail.getState().picked.length > 0) return store.pick(message.id)
         void store.select(message.id)
       }}
-      onContextMenu={(event) => openMessageMenu(event, message)}
+      onContextMenu={(event) => {
+        rowHover.close()
+        openMessageMenu(event, message)
+      }}
     >
       <span className="mail-unread-dot" aria-label={message.seen ? undefined : 'Unread'} />
       <button
@@ -323,13 +329,13 @@ function Row({ message, top, selected, picked }: { message: Conversation; top: n
           </span>
           {account && <span className="mail-row-account">{accountLabel(account)}</span>}
           <span className="mail-row-marks">
-            {waiting >= AWAITING_DAYS && (
+            {waiting > 0 && (
               <span className="chip chip-warn mail-awaiting" title="Your message is the latest and nobody has answered yet">
                 Awaiting reply · {waiting}d
               </span>
             )}
             {message.answered && (
-              <span className={message.lastFromMe ? 'mail-you' : ''} title={replyTitle} aria-label="You replied">
+              <span className={message.lastFromMe ? 'mail-you' : ''} aria-label="You replied">
                 <Icon name="reply" size={12} />
               </span>
             )}

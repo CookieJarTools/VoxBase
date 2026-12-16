@@ -16,6 +16,15 @@ export function shortDate(seconds: number): string {
   return date.getFullYear() === now.getFullYear() ? dayMonth.format(date) : dayMonthYear.format(date)
 }
 
+/** The day alone, as said of an earlier message: "today", "yesterday", "9 Dec", "9 Dec 2025". */
+export function dayOf(seconds: number, now = new Date()): string {
+  const date = new Date(seconds * 1000)
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  if (date.getTime() >= midnight && date.getTime() < midnight + 86_400_000) return 'today'
+  if (date.getTime() >= midnight - 86_400_000 && date.getTime() < midnight) return 'yesterday'
+  return date.getFullYear() === now.getFullYear() ? dayMonth.format(date) : dayMonthYear.format(date)
+}
+
 export const longDate = (seconds: number) => full.format(new Date(seconds * 1000))
 
 export const person = ([name, address]: Person) => name || address

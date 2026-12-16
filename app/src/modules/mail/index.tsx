@@ -69,6 +69,13 @@ function onKey(event: KeyboardEvent): boolean {
     case '#':
       store.remove(id)
       return true
+    // Through the messages of the open conversation; J and K move between conversations.
+    case 'n':
+      store.stepMessage(1)
+      return true
+    case 'p':
+      store.stepMessage(-1)
+      return true
     case 'r':
       void store.reply(id, false)
       return true
@@ -114,6 +121,13 @@ function commands(): PaletteCommand[] {
       { label: open.flagged ? 'Remove flag' : 'Flag message', hint: 'S', icon: 'flag', run: () => store.flag(id, !open.flagged) },
       { label: 'Move to Junk', icon: 'alert', run: () => store.junk(id) }
     )
+    if ((store.thread?.messages.length ?? 0) > 1) {
+      list.push(
+        { label: 'Next message in this conversation', hint: 'N', icon: 'arrowDown', run: () => store.stepMessage(1) },
+        { label: 'Previous message in this conversation', hint: 'P', icon: 'arrowUp', run: () => store.stepMessage(-1) },
+        { label: 'Expand all messages', icon: 'layers', run: () => store.expandAll() }
+      )
+    }
     if (store.settings.splitInbox) list.push({ label: `Move sender to ${target}`, icon: 'layers', run: () => store.setSenderCategory(id, target) })
   }
   list.push(

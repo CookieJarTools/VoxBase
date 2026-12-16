@@ -313,6 +313,8 @@ pub struct ThreadMessage {
     pub from_me: bool,
     /// The folder it's in, such as `sent`, so the pane can say where your copy lives.
     pub role: &'static str,
+    /// The message of this conversation it answers, by its In-Reply-To.
+    pub replying_to: Option<i64>,
 }
 
 struct Member {
@@ -501,12 +503,30 @@ pub fn thread_messages(conn: &Connection, id: i64, me: &Me) -> Result<Vec<Thread
          WHERE (m.thread = ?1 AND m.hidden = 0 AND f.role NOT IN ('trash', 'junk', 'drafts')) OR m.id = ?2
          ORDER BY m.date, m.id"
     );
-    let members =
-        conn.prepare(&sql)?.query_map(params![thread.unwrap_or(-1), id], member_row)?.collect::<rusqlite::Result<_>>()?;
-    Ok(dedupe(members, |member| member.summary.id == id)
+    let members = conn
+        .prepare(&sql)?
+        .query_map(params![thread.unwrap_or(-1), id], member_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    let members = dedupe(members, |member| member.summary.id == id);
+    let by_message_id: HashMap<String, i64> = members
+        .iter()
+        .map(|member| (clean_id(&member.message_id), member.summary.id))
+        .filter(|(id, _)| !id.is_empty())
+        .collect();
+    let mut answers = conn.prepare("SELECT in_reply_to FROM messages WHERE id = ?1")?;
+    members
         .into_iter()
-        .map(|member| ThreadMessage { from_me: member.from_me(me), role: member.role.as_str(), summary: member.summary })
-        .collect())
+        .map(|member| {
+            let answering: String = answers.query_row([member.summary.id], |row| row.get(0))?;
+            let replying_to = by_message_id.get(&clean_id(&answering)).copied().filter(|&to| to != member.summary.id);
+            Ok(ThreadMessage {
+                from_me: member.from_me(me),
+                role: member.role.as_str(),
+                replying_to,
+                summary: member.summary,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -637,5 +657,8 @@ mod tests {
         let shown = thread_messages(&conn, lunch.summary.id, &me()).unwrap();
         assert_eq!(shown.iter().map(|message| message.from_me).collect::<Vec<_>>(), [false, true]);
         assert_eq!(shown[1].role, "sent");
+        // Your reply says which message it answers.
+        assert_eq!(shown[1].replying_to, Some(shown[0].summary.id));
+        assert_eq!(shown[0].replying_to, None);
     }
 }

@@ -4,6 +4,7 @@
 //!
 //! No command ever returns a password or a sign-in token, and none goes into an event or an error.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -17,9 +18,9 @@ use voxbase_mail::hub::{self, Hub};
 use voxbase_mail::mail::compose::{self, Draft, DraftAttachment};
 use voxbase_mail::mail::{self, Secret, oauth, parse};
 use voxbase_mail::paths::{self, Paths};
-use voxbase_mail::rusqlite::Connection;
+use voxbase_mail::rusqlite::{Connection, params};
 use voxbase_mail::store::{self, Category, Filter, Op, Outgoing, Role, View};
-use voxbase_mail::{html, preview};
+use voxbase_mail::{html, preview, quotes};
 
 use crate::backend::{Ctx, args, done, reply, unknown};
 use crate::editor::open_with_desktop;
@@ -36,7 +37,12 @@ pub struct State {
     pending_drafts: Mutex<Vec<(i64, Draft)>>,
     /// The remote images of the message last opened, in the order of their placeholders in its page.
     remote_images: Mutex<(i64, Vec<String>)>,
+    /// The last lines of messages already read, by message, for spotting a sender's signature in the next.
+    remembered: Mutex<HashMap<i64, Vec<String>>>,
 }
+
+/// How many of a sender's other messages their signature is looked for in.
+const SIGNATURE_SAMPLES: i64 = 6;
 
 impl State {
     pub fn new(ctx: &Arc<Ctx>) -> Result<Self> {
@@ -90,6 +96,7 @@ impl State {
             hub,
             pending_drafts: Mutex::new(Vec::new()),
             remote_images: Mutex::new((0, Vec::new())),
+            remembered: Mutex::default(),
         })
     }
 
@@ -494,6 +501,17 @@ fn thread(state: &State, id: i64) -> Result<Value> {
     let db = state.db();
     let messages = conversations::thread_messages(&db, id, &me)?;
     let ids: Vec<i64> = messages.iter().map(|message| message.summary.id).collect();
+    // The names of the files in each message, for the list's hover card.
+    let files: HashMap<i64, Vec<String>> = messages
+        .iter()
+        .filter(|message| message.summary.attachments)
+        .filter_map(|message| {
+            let raw = store::raw(&db, message.summary.id).ok()??;
+            let names =
+                parse::body(&raw).attachments.into_iter().filter(|file| !file.inline).map(|file| file.name).collect();
+            Some((message.summary.id, names))
+        })
+        .collect();
     let sending: Vec<Value> = store::outbox(&db)?
         .into_iter()
         .filter(|outgoing| outgoing.replying_to.is_some_and(|to| ids.contains(&to)))
@@ -509,7 +527,7 @@ fn thread(state: &State, id: i64) -> Result<Value> {
             })
         })
         .collect();
-    Ok(camel(json!({ "messages": messages, "sending": sending })))
+    Ok(camel(json!({ "messages": messages, "sending": sending, "files": files })))
 }
 
 /// Marks read every unread message the list shows, not only the page of it in the window.
@@ -581,6 +599,8 @@ fn open(state: &State, id: i64) -> Result<Value> {
         (None, Some(text)) => html::simplified_from_text(text),
         (None, None) => Vec::new(),
     };
+    let known = signature_lines(state, id, &detail.summary.from_addr);
+    out["fold"] = json!(quotes::fold(&simplified, &detail.summary.subject, &known));
     out["simplified"] = json!(simplified);
     // The sender's own plain-text version, when the message carries one beside its HTML.
     if let (Some(_), Some(text)) = (&body.html, &body.text) {
@@ -599,6 +619,47 @@ fn open(state: &State, id: i64) -> Result<Value> {
     out["attachments"] = json!(attachments);
     out["unsubscribe"] = json!(body.list_unsubscribe.as_deref().and_then(html::safe_link));
     Ok(camel(out))
+}
+
+/// What the sender wrote at the end of their last few other messages, which is where their signature is.
+fn signature_lines(state: &State, id: i64, sender: &str) -> HashSet<String> {
+    let others: Vec<(i64, String)> = {
+        let db = state.db();
+        let Ok(mut stmt) = db.prepare(
+            "SELECT m.id, m.subject FROM messages m WHERE lower(m.from_addr) = lower(?1) AND m.id != ?2 AND m.has_body
+             ORDER BY m.date DESC LIMIT ?3",
+        ) else {
+            return HashSet::new();
+        };
+        stmt.query_map(params![sender, id, SIGNATURE_SAMPLES], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map(|rows| rows.filter_map(Result::ok).collect())
+            .unwrap_or_default()
+    };
+    let mut known = HashSet::new();
+    for (other, subject) in others {
+        let cached = lock(&state.remembered).get(&other).cloned();
+        let lines = match cached {
+            Some(lines) => lines,
+            None => {
+                let Ok(Some(raw)) = store::raw(&state.db(), other) else { continue };
+                let body = parse::body(&raw);
+                let simplified = match (&body.html, &body.text) {
+                    (Some(page), _) => html::simplified_from_html(page),
+                    (None, Some(text)) => html::simplified_from_text(text),
+                    (None, None) => Vec::new(),
+                };
+                let lines = quotes::remembered(&simplified, &subject);
+                let mut remembered = lock(&state.remembered);
+                if remembered.len() > 4000 {
+                    remembered.clear();
+                }
+                remembered.insert(other, lines.clone());
+                lines
+            }
+        };
+        known.extend(lines);
+    }
+    known
 }
 
 /// One remote image of a message, fetched on request and handed back as a `data:` address. The window

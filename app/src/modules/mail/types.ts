@@ -94,6 +94,8 @@ export interface ThreadMessage extends Summary {
   fromMe: boolean
   /** The folder it is in, such as `sent`. */
   role: Role
+  /** The message of this conversation it answers. */
+  replyingTo: number | null
 }
 
 /** A reply still in the outbox, shown at the end of its conversation. */
@@ -109,6 +111,21 @@ export interface Sending {
 export interface Thread {
   messages: ThreadMessage[]
   sending: Sending[]
+  /** The names of the files in each message that has any, by message id. */
+  files: Record<string, string[]>
+}
+
+/** Where the parts of a message start, as indexes into its simplified lines: what repeats an earlier
+ *  message folds away. */
+export interface Fold {
+  /** The quoted history, from here to the end. */
+  history?: number
+  /** The signature, from here to the history or the end. */
+  signature?: number
+  /** How many earlier messages the history quotes. */
+  quoted: number
+  /** Who wrote the first quoted message, and the day, in seconds. */
+  quotedFrom?: { name: string; date?: number }
 }
 
 export interface Detail extends Summary {
@@ -196,6 +213,7 @@ export interface Opened {
   /** The sender's mail opens with its images. */
   trusted: boolean
   simplified?: Line[]
+  fold?: Fold
   /** The sender's own plain-text version, when there is one beside the HTML. */
   plain?: Line[]
   original?: { page: string; remoteImages: number; links: PageLink[] }

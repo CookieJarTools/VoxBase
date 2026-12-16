@@ -11,6 +11,7 @@ pub mod mail;
 pub mod notify;
 pub mod paths;
 pub mod preview;
+pub mod quotes;
 pub mod store;
 
 pub use rusqlite;

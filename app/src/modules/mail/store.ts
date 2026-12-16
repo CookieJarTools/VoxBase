@@ -68,6 +68,10 @@ interface MailState {
   selected: number | null
   /** Every message of the open conversation, oldest first. */
   thread: Thread | null
+  /** The messages of the open conversation shown in full; the rest are one line each. */
+  expanded: number[]
+  /** What has been read of each message shown in full, by id. `opened` is the one in focus. */
+  bodies: Record<number, Opened>
   /** One row per conversation, your sent mail joined in. */
   conversations: boolean
   /** Messages ticked in the list for something done to several at once. */
@@ -94,8 +98,14 @@ interface MailState {
   loadMore(): void
   /** Opens a row, or the conversation a message is in, in the reading pane. */
   select(id: number): Promise<void>
-  /** Shows one message of the open conversation in full. */
+  /** Shows one message of the open conversation in full and puts it in focus. */
   focus(id: number): Promise<void>
+  /** Folds a message of the open conversation back to one line. */
+  collapse(id: number): void
+  /** Shows every message of the open conversation in full. */
+  expandAll(): void
+  /** Moves the focus to the next or previous message of the open conversation (N and P). */
+  stepMessage(by: number): void
   setConversations(on: boolean): void
   step(by: number): void
   /** Ticks or unticks one message, or with `range` everything from the last one ticked (or the open one) to it. */
@@ -240,8 +250,27 @@ export const useMail = create<MailState>((set, get) => {
     set((state) => ({
       messages: state.messages.map((row) => (holds(row, ids) ? { ...row, ...change } : row)),
       thread: state.thread && { ...state.thread, messages: state.thread.messages.map((message) => (ids.includes(message.id) ? { ...message, ...change } : message)) },
-      opened: state.opened && ids.includes(state.opened.detail.id) ? { ...state.opened, detail: { ...state.opened.detail, ...change } } : state.opened
+      opened: state.opened && ids.includes(state.opened.detail.id) ? { ...state.opened, detail: { ...state.opened.detail, ...change } } : state.opened,
+      bodies: Object.fromEntries(Object.entries(state.bodies).map(([id, body]) => [id, ids.includes(Number(id)) ? { ...body, detail: { ...body.detail, ...change } } : body]))
     }))
+
+  /** Reads messages of the open conversation for showing in full, a few at a time. */
+  const loadBodies = async (ids: number[]) => {
+    const key = get().selected
+    const queue = ids.filter((id) => !get().bodies[id]?.loaded)
+    const worker = async () => {
+      for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+        try {
+          const body = await call<Opened>('mail.open', { id })
+          if (get().selected !== key) return
+          set((state) => ({ bodies: { ...state.bodies, [id]: body } }))
+        } catch (error) {
+          fail(error)
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
+  }
 
   /** Moves the unread counts at once for messages that just turned read or unread; the back end's own numbers follow. */
   const recount = (flipped: Summary[], seen: boolean) => {
@@ -278,7 +307,7 @@ export const useMail = create<MailState>((set, get) => {
     set((state) => ({ messages: messages.filter((message) => message.id !== id), picked: state.picked.filter((entry) => entry !== id) }))
     if (selected !== id) return
     if (next) void get().select(next.id)
-    else set({ selected: null, opened: null, thread: null })
+    else set({ selected: null, opened: null, thread: null, expanded: [], bodies: {} })
   }
 
   const act = (command: string, args: object, done?: string) =>
@@ -335,6 +364,8 @@ export const useMail = create<MailState>((set, get) => {
     messages: [],
     selected: null,
     thread: null,
+    expanded: [],
+    bodies: {},
     conversations: storedConversations(),
     picked: [],
     kept: [],
@@ -363,8 +394,10 @@ export const useMail = create<MailState>((set, get) => {
         // A message opened before its body arrived is read again once it has.
         if (opened && !opened.loaded) {
           const again = await call<Opened>('mail.open', { id: opened.detail.id })
-          if (again.loaded && get().opened?.detail.id === opened.detail.id) set({ opened: again })
+          if (again.loaded && get().opened?.detail.id === opened.detail.id) set((state) => ({ opened: again, bodies: { ...state.bodies, [again.detail.id]: again } }))
         }
+        const waiting = get().expanded.filter((id) => get().bodies[id] && !get().bodies[id].loaded && id !== get().opened?.detail.id)
+        if (waiting.length > 0) void loadBodies(waiting)
       } catch (error) {
         if (!get().loaded) fail(error)
       }
@@ -390,7 +423,7 @@ export const useMail = create<MailState>((set, get) => {
     navigate: (nav) => {
       const same = JSON.stringify(nav) === JSON.stringify(get().nav)
       set({ screen: 'mail', nav })
-      if (!same) set({ ...fresh, category: 'Primary', limit: PAGE, search: '', selected: null, opened: null, thread: null, messages: [] })
+      if (!same) set({ ...fresh, category: 'Primary', limit: PAGE, search: '', selected: null, opened: null, thread: null, expanded: [], bodies: {}, messages: [] })
       get().reloadList().catch(fail)
     },
     showScreen: (screen) => set({ screen }),
@@ -399,7 +432,7 @@ export const useMail = create<MailState>((set, get) => {
       get().reloadList().catch(fail)
     },
     setCategoryTab: (category) => {
-      set({ ...fresh, category, selected: null, opened: null, thread: null, limit: PAGE })
+      set({ ...fresh, category, selected: null, opened: null, thread: null, expanded: [], bodies: {}, limit: PAGE })
       get().reloadList().catch(fail)
     },
     setSearch: (search) => {
@@ -421,15 +454,19 @@ export const useMail = create<MailState>((set, get) => {
       const row = rows.find((entry) => entry.id === id) ?? rows.find((entry) => entry.ids.includes(id))
       const key = row?.id ?? id
       if (get().selected === key && get().opened) return
-      set({ selected: key, opened: null, thread: null, images: NO_IMAGES, preview: null })
+      set({ selected: key, opened: null, thread: null, expanded: [], bodies: {}, images: NO_IMAGES, preview: null })
       try {
         const thread = await call<Thread>('mail.thread', { id })
         if (get().selected !== key) return
         const here = row?.ids ?? [id]
         // A message asked for by name; else the first unread one here; else the newest, which may be your reply.
-        const focus = id !== key ? id : (thread.messages.find((message) => here.includes(message.id) && !message.seen)?.id ?? thread.messages.at(-1)?.id ?? id)
-        set({ thread })
+        const unread = thread.messages.filter((message) => here.includes(message.id) && !message.seen).map((message) => message.id)
+        const focus = id !== key ? id : (unread[0] ?? thread.messages.at(-1)?.id ?? id)
+        // Unread messages and the newest open in full; the rest fold to a line each.
+        const open = [...new Set([...unread, ...(thread.messages.length > 0 ? [thread.messages.at(-1)!.id] : []), focus])]
+        set({ thread, expanded: open })
         await get().focus(focus)
+        void loadBodies(open.filter((entry) => entry !== focus))
         if (get().selected === key && get().settings.markReadOnOpen) get().seen(here, true)
       } catch (error) {
         if (get().selected === key) set({ selected: null })
@@ -443,11 +480,15 @@ export const useMail = create<MailState>((set, get) => {
         const opened = await call<Opened>('mail.open', { id })
         if (get().selected !== key) return
         const original = opened.trusted && opened.original !== undefined
+        // The first message sets how the conversation is shown; moving between its messages keeps it.
+        const first = get().opened === null
         // Only the conversation pane changes here: the row and the unread counts move in `seen`, so they move once.
         set((state) => ({
           opened,
           images: NO_IMAGES,
-          mode: original ? 'original' : 'simplified',
+          mode: first ? (original ? 'original' : 'simplified') : state.mode,
+          expanded: state.expanded.includes(id) ? state.expanded : [...state.expanded, id],
+          bodies: { ...state.bodies, [id]: opened },
           thread: state.thread && { ...state.thread, messages: state.thread.messages.map((message) => (message.id === id ? { ...message, seen: opened.detail.seen } : message)) }
         }))
         if (original && opened.original!.remoteImages > 0) void get().showImages(false)
@@ -456,13 +497,29 @@ export const useMail = create<MailState>((set, get) => {
       }
     },
 
+    collapse: (id) => set((state) => ({ expanded: state.expanded.filter((entry) => entry !== id) })),
+
+    expandAll: () => {
+      const members = get().thread?.messages.map((message) => message.id) ?? []
+      set({ expanded: members })
+      void loadBodies(members)
+    },
+
+    stepMessage: (by) => {
+      const { thread, opened } = get()
+      if (!thread || thread.messages.length === 0) return
+      const at = thread.messages.findIndex((message) => message.id === opened?.detail.id)
+      const next = thread.messages[at < 0 ? 0 : Math.max(0, Math.min(thread.messages.length - 1, at + by))]
+      if (next && next.id !== opened?.detail.id) void get().focus(next.id)
+    },
+
     setConversations: (on) => {
       try {
         globalThis.localStorage?.setItem(CONVERSATIONS_KEY, on ? 'on' : 'off')
       } catch {
         // Kept for this session only.
       }
-      set({ ...fresh, conversations: on, selected: null, opened: null, thread: null, messages: [] })
+      set({ ...fresh, conversations: on, selected: null, opened: null, thread: null, expanded: [], bodies: {}, messages: [] })
       void get().refresh()
     },
 
