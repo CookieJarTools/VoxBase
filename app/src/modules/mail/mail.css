@@ -1311,14 +1311,26 @@ button.mail-attachment-name:hover {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  /* A grid item, which would otherwise widen to fit every file name. */
+  min-width: 0;
   padding-top: var(--sp-2);
   border-top: 1px solid var(--line);
 }
 
 .mail-rowcard-files {
-  display: inline-flex;
+  display: flex;
+  flex: 1;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+}
+
+.mail-rowcard-files > svg,
+.mail-rowcard-more {
+  flex: none;
+}
+
+.mail-rowcard-names {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -290,6 +290,7 @@ function Row({ message, top, selected, picked }: { message: Conversation; top: n
       className={`mail-row ${selected ? 'selected' : ''} ${picked ? 'picked' : ''} ${message.seen ? '' : 'unread'}`}
       style={{ transform: `translateY(${top}px)` }}
       onMouseEnter={(event) => rowHover.enter(message, event.currentTarget)}
+      onMouseMove={(event) => rowHover.move(message, event.currentTarget, event.target)}
       onMouseLeave={() => rowHover.leave()}
       onClick={(event) => {
         rowHover.close()

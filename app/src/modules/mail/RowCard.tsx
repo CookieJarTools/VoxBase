@@ -11,9 +11,12 @@ import type { Conversation, Thread } from './types'
 /** How long the pointer rests on a row before its card shows, and how long the card waits for it to come back. */
 const SHOW_AFTER = 500
 const HIDE_AFTER = 160
-/** The card's width, and the room it keeps from the window's edges. */
+/** The card's width, the room it keeps from the window's edges, and the gap it leaves beside the row. */
 const WIDTH = 360
 const MARGIN = 8
+const GAP = 8
+/** How many file names the footer shows before "+N". */
+const FILES_SHOWN = 2
 
 interface Hovered {
   row: Conversation
@@ -25,10 +28,13 @@ const useHovered = create<{ hovered: Hovered | null }>(() => ({ hovered: null })
 
 let showTimer: ReturnType<typeof setTimeout> | undefined
 let hideTimer: ReturnType<typeof setTimeout> | undefined
+/** The pointer is on the row's own buttons, where the card would be in the way. */
+let onActions = false
 
 /** What a row and the card do with the pointer: rest on a row to show its card; leave both to hide it. */
 export const rowHover = {
   enter(row: Conversation, element: HTMLElement) {
+    onActions = false
     clearTimeout(hideTimer)
     clearTimeout(showTimer)
     showTimer = setTimeout(() => {
@@ -38,7 +44,19 @@ export const rowHover = {
       useHovered.setState({ hovered: { row, rect: { top: box.top, bottom: box.bottom, left: box.left, right: box.right } } })
     }, SHOW_AFTER)
   },
+  /** As the pointer moves on a row: no card while it's on the row's buttons, and back once it leaves them. */
+  move(row: Conversation, element: HTMLElement, target: EventTarget) {
+    const actions = target instanceof Element && target.closest('.mail-row-actions') !== null
+    if (actions === onActions) return
+    if (actions) {
+      onActions = true
+      rowHover.close()
+    } else {
+      rowHover.enter(row, element)
+    }
+  },
   leave() {
+    onActions = false
     clearTimeout(showTimer)
     hideTimer = setTimeout(() => useHovered.setState({ hovered: null }), HIDE_AFTER)
   },
@@ -94,10 +112,16 @@ export function RowCard() {
   const last = messages.slice(-3)
   const earlier = messages.length - last.length
   const people = new Set(messages.map((message) => (message.fromMe ? 'me' : message.fromAddr.toLowerCase()))).size
-  const files = thread ? Object.values(thread.files).flat() : []
-  // Beside the row, over the reading pane, kept on screen.
-  const left = Math.min(rect.right - 24, window.innerWidth - WIDTH - MARGIN)
-  const top = Math.max(MARGIN, Math.min(rect.top, window.innerHeight - 340))
+  // Each name once: a file sent back and forth is still one file.
+  const files = thread ? [...new Set(Object.values(thread.files).flat())] : []
+  const shown = files.slice(0, FILES_SHOWN)
+  // Beside the row, clear of it and its buttons: to its right over the reading pane, else to its left,
+  // else under it. Kept on screen.
+  const right = rect.right + GAP
+  const leftOf = rect.left - GAP - WIDTH
+  const beside = right + WIDTH <= window.innerWidth - MARGIN ? right : leftOf >= MARGIN ? leftOf : null
+  const left = beside ?? Math.max(MARGIN, Math.min(rect.left, window.innerWidth - WIDTH - MARGIN))
+  const top = beside !== null ? Math.max(MARGIN, Math.min(rect.top, window.innerHeight - 340)) : rect.bottom + GAP
 
   return (
     <div
@@ -153,9 +177,10 @@ export function RowCard() {
           {(files.length > 0 || earlier > 0) && (
             <div className="mail-rowcard-foot">
               {files.length > 0 && (
-                <span className="mail-rowcard-files" title={files.join('\n')}>
+                <span className="mail-rowcard-files" title={files.join('\n')} aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'}: ${files.join(', ')}`}>
                   <Icon name="paperclip" size={12} />
-                  {files.join(', ')}
+                  <span className="mail-rowcard-names">{shown.join(', ')}</span>
+                  {files.length > shown.length && <span className="mail-rowcard-more">+{files.length - shown.length}</span>}
                 </span>
               )}
               {earlier > 0 && <span className="mail-rowcard-earlier">{earlier} earlier</span>}
