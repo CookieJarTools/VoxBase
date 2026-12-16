@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { dayOf } from './format'
 import { ago, answering, awaitingDays, gap, historyLabel, isThanks, ownWords, span, turn } from './replies'
 import type { Conversation, ThreadMessage } from './types'
 
@@ -91,7 +92,9 @@ describe('labels', () => {
 
   it('says where a folded history comes from', () => {
     expect(historyLabel({ quoted: 4, history: 3 }, true)).toEqual({ title: 'Quoted history', detail: '4 earlier messages, all in this conversation' })
-    expect(historyLabel({ quoted: 1, history: 3, quotedFrom: { name: 'Sam Porter', date: Date.UTC(2025, 11, 3, 12) / 1000 } }, false)).toEqual({ title: 'Quoted', detail: 'Sam Porter, 3 Dec 2025, not downloaded' })
+    // The day is written the way the computer's language writes dates: "3 Dec 2025" or "Dec 3, 2025".
+    const day = Date.UTC(2025, 11, 3, 12) / 1000
+    expect(historyLabel({ quoted: 1, history: 3, quotedFrom: { name: 'Sam Porter', date: day } }, false)).toEqual({ title: 'Quoted', detail: `Sam Porter, ${dayOf(day)}, not downloaded` })
     expect(historyLabel({ quoted: 2, history: 3 }, false).detail).toBe('2 earlier messages, not downloaded')
   })
 })
